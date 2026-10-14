@@ -1,0 +1,1167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Inside Jarvis</title>
+<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style>
+</head>
+<body>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout: a field manual — a sticky chapter rail beside one reading column; diagrams sit in framed panels, tables scroll inside their own frames. */
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --fg: #17212c;
+  --muted: #566372;
+  --line: #d9dfe6;
+  --accent: #3446c9;
+  --accent-soft: #e6e9fb;
+  --page: #1c7f53;
+  --page-soft: #e1f3ea;
+  --screen: #b86412;
+  --screen-soft: #fbeedd;
+  --grey-soft: #eceff3;
+  --code-bg: #eef1f5;
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", -apple-system, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --step--1: 0.8125rem;
+  --step-0: 1rem;
+  --step-1: 1.1875rem;
+  --step-2: 1.5rem;
+  --step-3: 2.125rem;
+  --step-4: 2.875rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141a; --surface: #161d25; --fg: #e3e8ee; --muted: #97a3b0; --line: #283340;
+    --accent: #93a1ff; --accent-soft: #1e2544; --page: #4cc38a; --page-soft: #15302a; --screen: #eba452; --screen-soft: #3a2a16;
+    --grey-soft: #202a34; --code-bg: #1b232c; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141a; --surface: #161d25; --fg: #e3e8ee; --muted: #97a3b0; --line: #283340;
+  --accent: #93a1ff; --accent-soft: #1e2544; --page: #4cc38a; --page-soft: #15302a; --screen: #eba452; --screen-soft: #3a2a16;
+  --grey-soft: #202a34; --code-bg: #1b232c; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: var(--step-0);
+  line-height: 1.6;
+  padding-inline: 20px;
+  padding-block: 0 64px;
+}
+.shell {
+  max-width: 1180px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 48px;
+}
+nav.rail {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  align-self: start;
+  padding-block: 40px 24px;
+  max-height: 100vh;
+  overflow-y: auto;
+}
+.rail .brand { font-family: var(--font-display); font-weight: 700; font-size: var(--step-1); letter-spacing: -0.01em; }
+.rail .sub { color: var(--muted); font-size: var(--step--1); margin-bottom: 20px; }
+.rail ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: ch; }
+.rail li { counter-increment: ch; }
+.rail a {
+  display: grid; grid-template-columns: 26px 1fr; gap: 4px;
+  color: var(--muted); text-decoration: none; font-size: 0.875rem; padding: 5px 8px; border-radius: 6px;
+}
+.rail a::before { content: counter(ch, decimal-leading-zero); font-family: var(--font-mono); font-size: 0.75rem; padding-top: 2px; }
+.rail a:hover, .rail a:focus-visible { background: var(--accent-soft); color: var(--fg); outline: none; }
+main { min-width: 0; padding-block: 40px 0; }
+header.intro { padding-bottom: 28px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+h1 { font-family: var(--font-display); font-size: var(--step-4); line-height: 1.05; letter-spacing: -0.02em; margin: 10px 0 14px; text-wrap: balance; }
+.lede { font-size: var(--step-1); color: var(--muted); max-width: 62ch; margin: 0; }
+section { padding-block: 44px 8px; border-bottom: 1px solid var(--line); }
+section:last-of-type { border-bottom: none; }
+h2 { font-family: var(--font-display); font-size: var(--step-3); line-height: 1.15; letter-spacing: -0.015em; margin: 0 0 6px; text-wrap: balance; }
+h2 .num { font-family: var(--font-mono); font-size: 0.875rem; color: var(--accent); display: block; letter-spacing: 0.06em; margin-bottom: 6px; }
+h3 { font-family: var(--font-display); font-size: var(--step-2); line-height: 1.2; margin: 34px 0 8px; text-wrap: balance; }
+h4 { font-size: var(--step-0); margin: 22px 0 6px; }
+p, li { max-width: 68ch; }
+p { margin: 0 0 14px; }
+.kicker { color: var(--muted); font-size: var(--step-1); margin-bottom: 20px; max-width: 62ch; }
+ul, ol.plain { padding-left: 1.2em; margin: 0 0 14px; }
+li { margin-bottom: 6px; }
+a { color: var(--accent); }
+code, .mono { font-family: var(--font-mono); font-size: 0.875em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+pre.code {
+  font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.55; background: var(--code-bg); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 0 0 16px; white-space: pre;
+}
+pre.code .c { color: var(--muted); }
+pre.code .to { color: var(--accent); font-weight: 500; }
+pre.code .from { color: var(--page); font-weight: 500; }
+.figure {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin: 18px 0 20px; overflow-x: auto;
+}
+.figure .cap { font-size: var(--step--1); color: var(--muted); margin: 10px 0 0; }
+pre.mermaid { margin: 0; background: transparent; text-align: center; min-width: 560px; }
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); margin: 14px 0 20px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; min-width: 640px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; background: var(--grey-soft); }
+tr:last-child td { border-bottom: none; }
+td code { white-space: nowrap; }
+.tag { display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.tag.page { background: var(--page-soft); color: var(--page); }
+.tag.screen { background: var(--screen-soft); color: var(--screen); }
+.tag.grey { background: var(--grey-soft); color: var(--muted); }
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 18px 0 8px; }
+.part { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.part .label { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.part h4 { margin: 4px 0 8px; font-family: var(--font-display); font-size: var(--step-1); }
+.part p { font-size: 0.925rem; margin: 0; }
+.principles { display: grid; gap: 0; margin-top: 10px; }
+.principle { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; padding: 16px 0; border-top: 1px solid var(--line); }
+.principle:first-child { border-top: none; }
+.principle h4 { margin: 0; font-family: var(--font-display); font-size: var(--step-1); line-height: 1.3; }
+.principle p { margin: 0; }
+ol.steps { list-style: none; padding: 0; margin: 10px 0 16px; counter-reset: st; display: grid; gap: 10px; }
+ol.steps > li { counter-increment: st; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; max-width: none; margin: 0; }
+ol.steps > li::before {
+  content: counter(st); font-family: var(--font-mono); font-size: 0.8rem; font-weight: 500; color: var(--accent);
+  border: 1px solid var(--line); background: var(--surface); border-radius: 6px; height: 26px; display: grid; place-items: center;
+}
+ol.steps > li > div { min-width: 0; }
+.note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; max-width: 72ch; }
+.note.warn { border-left-color: var(--screen); background: var(--screen-soft); }
+.note p:last-child { margin-bottom: 0; }
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
+.mode { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.mode.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.mode .label { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.mode h4 { margin: 4px 0 6px; font-family: var(--font-display); font-size: var(--step-1); }
+.mode p { font-size: 0.925rem; margin: 0; }
+footer.end { color: var(--muted); font-size: var(--step--1); padding-top: 28px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 960px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  nav.rail { position: static; max-height: none; padding-block: 28px 0; border-bottom: 1px solid var(--line); }
+  .rail ol { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); padding-bottom: 16px; }
+  .trio, .modes { grid-template-columns: minmax(0, 1fr); }
+  .principle { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  h1 { font-size: var(--step-3); }
+}
+</style>
+
+<div class="shell">
+<nav class="rail" aria-label="Chapters">
+  <div class="brand">Inside Jarvis</div>
+  <div class="sub">Architecture guide</div>
+  <ol>
+    <li><a href="#short">The short version</a></li>
+    <li><a href="#why">Why it's built this way</a></li>
+    <li><a href="#channels">How the parts talk</a></li>
+    <li><a href="#request">Life of one request</a></li>
+    <li><a href="#hood">Under the hood</a></li>
+    <li><a href="#brain">Inside the brain</a></li>
+    <li><a href="#backends">Claude login, API key, others</a></li>
+    <li><a href="#tools">Tools and the action ladder</a></li>
+    <li><a href="#browser">Page control in your Chrome</a></li>
+    <li><a href="#teach">Watch and replay</a></li>
+    <li><a href="#safety">Safety and security</a></li>
+    <li><a href="#memory">Conversations and memory</a></li>
+    <li><a href="#voice">Voice</a></li>
+    <li><a href="#background">Background work</a></li>
+    <li><a href="#connectors">Connectors (MCP)</a></li>
+    <li><a href="#usage">Usage numbers</a></li>
+    <li><a href="#codemap">Code map</a></li>
+    <li><a href="#gaps">Known gaps</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="intro">
+  <div class="eyebrow">Jarvis · architecture guide · October 2026</div>
+  <h1>Inside Jarvis</h1>
+  <p class="lede">How the Mac app, the brain and the AI model work together, what actually happens with a Claude login versus an API key, how Jarvis learns a task by watching you once and replays it, and the reasoning behind each piece.</p>
+</header>
+
+<section id="short">
+  <h2><span class="num">01</span>The short version</h2>
+  <p class="kicker">Jarvis is three programs working together. The app is the only part allowed to touch your Mac, the brain decides what to do, and the model only ever proposes actions.</p>
+  <div class="trio">
+    <div class="part">
+      <div class="label">Swift · Jarvis.app</div>
+      <h4>Face and Hands</h4>
+      <p>Everything you see and hear: the ⌥Space panel, the timeline, approval cards, voice, Settings and History. It also runs the Hands server, the only door to your screen, mouse, keyboard, Accessibility and AppleScript.</p>
+    </div>
+    <div class="part">
+      <div class="label">Python · the brain</div>
+      <h4>Decisions, tools, rules</h4>
+      <p>A child process the app starts. It runs the conversation with the model, owns every tool, applies the safety rules, asks you for approvals, and keeps memory and the journal.</p>
+    </div>
+    <div class="part">
+      <div class="label">Pluggable · the model</div>
+      <h4>Thinking only</h4>
+      <p>Claude through your Claude Code login, Claude through an API key, or another provider (OpenAI, Gemini, Qwen, Ollama…). It reads the request and proposes tool calls; the brain decides whether and how each one runs.</p>
+    </div>
+  </div>
+  <div class="figure">
+<pre class="mermaid">
+flowchart LR
+  you(["You: ⌥Space, voice or typing"]) --> face
+  subgraph app["Jarvis.app (Swift)"]
+    face["Face: panel, timeline, voice, Settings, History"]
+    hands["Hands server: screen, mouse, keys, Accessibility, AppleScript"]
+  end
+  subgraph brain["Brain (Python child process)"]
+    agent["Agent: conversation and tool loop"]
+    policy["Policy: risk tiers and approvals"]
+    tools["Tools: shell, files, apps, browser, ui, screen and more"]
+    mem[("Memory: SQLite, journal, profile")]
+  end
+  face &lt;-->|"JSON-RPC over stdin/stdout"| agent
+  agent --> policy --> tools
+  agent --- mem
+  tools -->|"JSON-RPC over hands.sock + token"| hands
+  agent &lt;-->|"one of three backends"| model["AI model"]
+  tools --> chrome["Your Chrome"]
+  tools --> mcp["Connected services (MCP)"]
+  hands --> mac["macOS apps, windows, screen"]
+</pre>
+    <p class="cap">The three programs and what they reach. Arrows show who calls whom.</p>
+  </div>
+</section>
+
+<section id="why">
+  <h2><span class="num">02</span>Why it's built this way</h2>
+  <p class="kicker">Each boundary exists for a concrete reason. These decisions shaped everything else.</p>
+  <div class="principles">
+    <div class="principle">
+      <h4>A Mac app, not another CLI</h4>
+      <p>You summon it from anywhere with ⌥Space or your voice, it sees what you're looking at (front app, selection, page URL), and it shows every step live. A terminal tool can't do that without friction.</p>
+    </div>
+    <div class="principle">
+      <h4>Face and Hands in Swift, thinking in Python</h4>
+      <p>macOS grants Accessibility, Screen Recording, Automation and Microphone access to a signed app, not to a script. Swift reaches those system APIs directly, and the stable signing identity "Jarvis Local Dev" keeps your grants across rebuilds. The AI SDKs, MCP and fast iteration live in Python. The split means the brain can crash or restart without losing permissions, and the Hands expose a narrow list of 37 OS-control methods rather than open access.</p>
+    </div>
+    <div class="principle">
+      <h4>The action ladder</h4>
+      <p>Use the most structured channel that can do the job: shell or files first, then AppleScript, then Accessibility, then page control in the browser, and the screen (screenshots plus mouse) last. Structured channels are faster, cheaper in tokens and far more reliable than looking at pixels.</p>
+    </div>
+    <div class="principle">
+      <h4>Safety in code, not in the prompt</h4>
+      <p>Every tool call passes one pipeline in the brain that assigns a risk tier and blocks or asks for approval. The model is told the rules too, but enforcement doesn't depend on the model obeying.</p>
+    </div>
+    <div class="principle">
+      <h4>The model is swappable</h4>
+      <p>Tools, rules, memory and the UI belong to Jarvis. A backend is only the loop that talks to a model, so switching from your Claude login to an API key or to a local Ollama model changes nothing else.</p>
+    </div>
+    <div class="principle">
+      <h4>Everything visible</h4>
+      <p>Each step appears in the timeline with a method tag (<span class="tag page">Page control</span> <span class="tag screen">Screenshot</span> <span class="tag grey">AppleScript</span>), is written to the journal, and shows the usage the provider reported.</p>
+    </div>
+    <div class="principle">
+      <h4>Local-first</h4>
+      <p>Memory, history, skills, routines and connector sign-ins stay in your Library folder and Keychain. The only thing that leaves the Mac is what the model needs for the current request.</p>
+    </div>
+  </div>
+</section>
+
+<section id="channels">
+  <h2><span class="num">03</span>How the parts talk</h2>
+  <p class="kicker">Two channels, both speaking JSON-RPC 2.0 (small JSON messages with a method name, parameters and an id). A third appears only in Claude-login mode.</p>
+
+  <h3>App ↔ brain: stdin and stdout</h3>
+  <p>When Jarvis.app launches, <code>BrainProcess</code> starts <code>brain/.venv/bin/python -m jarvis.server</code> as a child process and hands it four environment variables: <code>JARVIS_HANDS_SOCKET</code>, <code>JARVIS_HANDS_TOKEN</code>, <code>JARVIS_HOME</code> and <code>JARVIS_EMBEDDED</code>. From then on they exchange one JSON object per line over the child's stdin and stdout. Messages flow three ways:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Direction</th><th>Kind</th><th>Methods</th></tr></thead>
+    <tbody>
+      <tr><td>App → brain</td><td>Requests (38)</td><td><code>task.run</code>, <code>task.cancel</code>, <code>sessions.*</code>, <code>history.*</code>, <code>memory.*</code>, <code>providers.*</code>, <code>connectors.*</code>, <code>routines.*</code>, <code>skills.*</code>, <code>browser.status</code></td></tr>
+      <tr><td>Brain → app</td><td>Notifications (no reply)</td><td><code>task.event</code> (types: narration, step.start, step.end, answer, error, info, done), <code>brain.status</code>, <code>connectors.changed</code>, <code>routine.started</code>, <code>routine.alert</code>, <code>routines.changed</code></td></tr>
+      <tr><td>Brain → app</td><td>Requests that wait for you</td><td><code>ui.approve</code> shows an approval card and returns your decision; <code>ui.ask</code> shows a question and returns your answer</td></tr>
+    </tbody>
+  </table></div>
+<pre class="code"><span class="c"># the panel starts a command</span>
+→ {"jsonrpc":"2.0","id":7,"method":"task.run","params":{"task_id":"9F2…","session_id":"08391…",
+   "text":"pause it","context":{"app":"Google Chrome","url":"https://www.youtube.com/watch?v=…"}}}
+<span class="c"># the brain streams progress</span>
+← {"jsonrpc":"2.0","method":"task.event","params":{"task_id":"9F2…","type":"step.start","title":"Pause","via":"page"}}
+<span class="c"># a risky action waits for your click</span>
+← {"jsonrpc":"2.0","id":3,"method":"ui.approve","params":{"title":"Click “Send” on mail.google.com?","risk":"external"}}
+→ {"jsonrpc":"2.0","id":3,"result":{"decision":"deny"}}</pre>
+
+  <h3>Brain → Hands: a private Unix socket</h3>
+  <p>The Hands server listens on <code>~/Library/Application Support/Jarvis/hands.sock</code>. The folder is readable only by you (0700), the socket too (0600), and every new connection must first send a <code>hello</code> carrying a random token that the app generates at launch. Until it does, every request on that connection is refused with "not authenticated". The app also checks which process is connecting: only the brain it launched is accepted, and it receives the token through its environment. Other programs get in only while <em>Developer access</em> is on, which is also the only time the token is written to <code>hands.token</code>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Group</th><th>Methods</th><th>Backed by</th></tr></thead>
+    <tbody>
+      <tr><td>Screen</td><td><code>screen.info</code>, <code>screen.capture</code>, <code>screen.find_text</code>, <code>screen.signature</code>, <code>media.video_text</code></td><td>ScreenCaptureKit, Vision OCR, a small grey thumbnail to tell whether a click changed anything</td></tr>
+      <tr><td>Input</td><td><code>input.click</code>, <code>move</code>, <code>drag</code>, <code>scroll</code>, <code>type</code>, <code>key</code>, <code>hold_key</code>, <code>cursor</code>, <code>mouse</code></td><td>CGEvent (real mouse and keyboard)</td></tr>
+      <tr><td>Accessibility</td><td><code>ax.view</code>, <code>read</code>, <code>snapshot</code>, <code>act</code>, <code>press_labels</code>, <code>find</code>, <code>locate</code>, <code>menu</code>, <code>window_frame</code>, <code>focused</code>, <code>describe</code>, <code>element_at</code></td><td>AXUIElement tree of any app; <code>locate</code> finds a recorded control again for replay</td></tr>
+      <tr><td>Watching</td><td><code>watch.start</code>, <code>stop</code>, <code>status</code>, <code>mark</code></td><td>The teach-mode recorder: an event tap plus Accessibility (<a href="#teach">chapter 10</a>)</td></tr>
+      <tr><td>Apps</td><td><code>apps.list</code>, <code>installed</code>, <code>launch</code>, <code>activate</code>, <code>quit</code>, <code>hide</code>, <code>windows</code>, <code>open_url</code>, <code>open_file</code></td><td>NSWorkspace; refuses to quit or hide Jarvis</td></tr>
+      <tr><td>Scripts</td><td><code>script.run</code>, <code>script.shortcut</code></td><td><code>osascript</code> launched by the app, so the Automation permission is Jarvis's</td></tr>
+      <tr><td>Context and clipboard</td><td><code>context.capture</code>, <code>clipboard.get</code>, <code>clipboard.set</code>, <code>permissions.status</code></td><td>Front app, window title, selected text, browser URL, Finder selection</td></tr>
+      <tr><td>Panel, voice, testing</td><td><code>ui.*</code>, <code>voice.*</code>, <code>dev.*</code>, <code>brain.call</code></td><td>Used by evals and for testing the live app; never available to the brain, and only while Developer access is on</td></tr>
+    </tbody>
+  </table></div>
+  <p>That's 71 methods: 46 the brain may call (Mac control, watching, and a ping) and 25 for the panel, voice and testing. The dev command line and the eval runner connect to the same socket, which is why Hands is a socket rather than a second stdin pipe.</p>
+
+  <h3>Only in Claude-login mode: the tool bridge</h3>
+  <p>The brain also opens <code>bridge.sock</code>. Claude Code, running as a separate process, reaches Jarvis's tools through a small MCP server (<code>mcp_proxy.py</code>) that forwards each tool call over this socket. <a href="#backends">Chapter 07</a> walks through it.</p>
+</section>
+
+<section id="request">
+  <h2><span class="num">04</span>Life of one request</h2>
+  <p class="kicker">Here is what happens between saying "pause it" and hearing "Paused".</p>
+  <div class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant U as You
+  participant F as Face (app)
+  participant H as Hands (app)
+  participant B as Brain
+  participant M as Model
+  U->>F: ⌥Space, "pause it"
+  F->>H: context.capture
+  H-->>F: Chrome, YouTube URL, selection
+  F->>B: task.run (text, context, session id)
+  B->>B: recap of this conversation, instructions, tool list
+  B->>M: request
+  M-->>B: tool call: browser media pause
+  B->>B: prepare and assess risk: reversible, no approval
+  B-->>F: step.start "Pause" [Page control]
+  B->>H: script.run (JavaScript into the Chrome tab)
+  H-->>B: paused at 0:10
+  B-->>F: step.end ok
+  B->>M: tool result
+  M-->>B: final answer
+  B-->>F: answer, done (footer with provider usage)
+  B->>B: journal: task, steps, usage
+  F->>U: shows the answer, speaks it in voice mode
+</pre>
+  </div>
+  <ol class="steps">
+    <li><div><strong>You summon it.</strong> ⌥Space (or your voice) opens the panel. The Face asks Hands for context: front app, window title, selected text, browser URL, Finder folder. That's the chip under the input, and you can drop it with ×.</div></li>
+    <li><div><strong>The panel sends <code>task.run</code>.</strong> It carries your text, the context, a task id and the conversation's session id. Voice requests add <code>voice: true</code>.</div></li>
+    <li><div><strong>The brain prepares the request.</strong> The system prompt holds the instructions, action ladder, safety rules, the two long-term memory files (about you, your Mac), the list of saved skills and connected services. The user turn holds a recap of this conversation's last six commands and its progress note if there is one, then the context, then your words.</div></li>
+    <li><div><strong>A backend runs the model loop.</strong> The model replies with text, tool calls, or both.</div></li>
+    <li><div><strong>Every tool call goes through <code>execute_one</code>.</strong> The tool's <code>prepare()</code> writes a readable title ("Pause", "Click “Send”") and a risk assessment. Forbidden actions are blocked, risky ones wait for your approval card, and screen-using ones wait for the screen lease if another task has it.</div></li>
+    <li><div><strong>The tool runs.</strong> Shell and files run in the brain. Anything touching macOS permissions goes to Hands.</div></li>
+    <li><div><strong>Progress streams to the panel</strong> as <code>task.event</code> messages. That's the timeline you watch, with a method tag per step.</div></li>
+    <li><div><strong>The result goes back to the model</strong>, marked as untrusted content if it came from a web page, file or app. The loop continues until the model answers without a tool call, or a budget stops it (80 steps, 25 minutes, and $3 on the API path).</div></li>
+    <li><div><strong>The answer arrives</strong> with a footer showing the provider's reported usage. In voice mode it's spoken, then Jarvis listens briefly for a follow-up.</div></li>
+    <li><div><strong>Everything is journaled:</strong> the task, each step with its method and your decisions, the usage, a line in today's journal file, and the recap entry that the next command in this conversation will see.</div></li>
+  </ol>
+</section>
+
+<section id="hood">
+  <h2><span class="num">05</span>Under the hood</h2>
+  <p class="kicker">What actually moves between the processes, captured from the running app on 2 October 2026.</p>
+
+  <h3>No ports: two pipes and a socket file</h3>
+  <p>The app and the brain open no network ports at all. When Jarvis.app starts the brain, it creates three <em>pipes</em>, in-memory tubes between a parent process and its child:</p>
+  <ul>
+    <li><strong>stdin:</strong> the app writes requests here, such as <code>task.run</code>, and its answers to the brain's questions.</li>
+    <li><strong>stdout:</strong> the brain writes step events, answers, and its own requests such as <code>ui.approve</code>. The brain keeps a private copy of this pipe for messages and points ordinary <code>print</code> output at the log, so a stray print can never corrupt the stream.</li>
+    <li><strong>stderr:</strong> the brain's log lines, which the app saves to <code>logs/brain.log</code>.</li>
+  </ul>
+  <p>For Mac control the brain opens a connection to <code>hands.sock</code>. It's a Unix socket: it behaves like a network socket but is addressed by a file path, exists only on this Mac, and is protected by file permissions plus the <code>hello</code> token. The only traffic that leaves the Mac is HTTPS to the AI provider, connectors and web pages.</p>
+  <div class="figure">
+<pre class="mermaid">
+flowchart TB
+  subgraph mac["Your Mac: no network ports involved"]
+    app["Jarvis.app process (Swift)"]
+    brain["Brain process (Python), started by the app"]
+    hs[("hands.sock: socket file, owner-only, hello token")]
+    osa["osascript, started by the app for each script"]
+    chrome["Chrome tab running page.js"]
+    target["Other apps: Finder, Mail, Music"]
+  end
+  app -->|"stdin pipe: task.run, your approvals"| brain
+  brain -->|"stdout pipe: events, ui.approve"| app
+  brain -->|"connects, sends hello + requests"| hs
+  hs --- app
+  app -->|"starts, pipes the script in"| osa
+  osa -->|"Apple Event: execute javascript"| chrome
+  osa -->|"Apple Events"| target
+  brain -->|"HTTPS"| model["AI provider"]
+</pre>
+  </div>
+
+  <h3>What JSON-RPC is</h3>
+  <p>JSON-RPC isn't a server or a library. It's a small agreement about what a message looks like, and both channels use it with one JSON object per line:</p>
+  <ul>
+    <li>A <strong>request</strong> has an <code>id</code>, a <code>method</code> and <code>params</code>.</li>
+    <li>The <strong>reply</strong> carries the same <code>id</code> with either <code>result</code> or <code>error</code>. Ids let many requests be in flight at once and replies arrive in any order, so a slow screenshot never blocks a quick ping.</li>
+    <li>A <strong>notification</strong> has no <code>id</code> and expects no reply. Step events stream to the panel this way.</li>
+    <li>Either side can send requests. That's how the brain asks the app to show an approval card and waits for your click.</li>
+  </ul>
+
+  <h3>The real traffic on hands.sock</h3>
+<pre class="code"><span class="to">brain → app</span>  {"id":1,"method":"screen.info","params":{}}
+<span class="from">app → brain</span>  {"id":1,"error":{"code":-32001,"message":"not authenticated"}}     <span class="c">no hello yet: refused</span>
+
+<span class="to">brain → app</span>  {"id":2,"method":"hello","params":{"token":"••••"}}                 <span class="c">once per connection</span>
+<span class="from">app → brain</span>  {"id":2,"result":{"ok":true,"methods":["apps.activate", …]}}
+
+<span class="to">brain → app</span>  {"id":4,"method":"script.run","params":{"language":"applescript",
+               "source":"tell application \"Finder\" to return name of startup disk"}}
+<span class="from">app → brain</span>  {"id":4,"result":{"status":0,"stdout":"Macintosh HD","stderr":""}}
+
+<span class="to">brain → app</span>  {"id":5,"method":"ax.snapshot","params":{"app":"Finder","max_nodes":18}}
+<span class="from">app → brain</span>  {"id":5,"result":{"outline":"app: Finder (com.apple.finder)
+               [1] scrollarea \"desktop\"
+                [2] group \"desktop\"
+                 [3] image \"Quarterly-Report.pdf\" …
+               menubar: Apple | Finder | File | Edit | View | Go | Window | Help"}}
+
+<span class="to">brain → app</span>  {"id":6,"method":"screen.capture","params":{"width":640,"format":"jpeg"}}
+<span class="from">app → brain</span>  {"id":6,"result":{"width":640,"height":416,"media_type":"image/jpeg",
+               "data":"/9j/4AAQSkZJRg…"}}                                  <span class="c">133,712 characters of base64 JPEG</span></pre>
+
+  <h3>How the brain knows what to do</h3>
+  <p>The brain doesn't choose actions. The model does:</p>
+  <ol class="steps">
+    <li><div>The brain sends the model your request and the list of tools, each with a description and its parameters.</div></li>
+    <li><div>The model replies with a tool call, for example <code>{"name": "browser", "input": {"action": "click", "ref": 34}}</code>.</div></li>
+    <li><div>The brain finds its Python class for that tool, runs the safety check, and translates the call into one or more Hands requests.</div></li>
+    <li><div>It returns the result to the model, which picks the next step, until the model answers without a tool call.</div></li>
+  </ol>
+
+  <h3>What an Apple Event is</h3>
+  <p>An Apple Event is a message one Mac app sends another, built into macOS since the 1990s. Each app publishes a dictionary of what it understands: Finder knows files and windows, Mail knows messages, Chrome knows windows, tabs and an "execute javascript" command. Three words get mixed up:</p>
+  <ul>
+    <li><strong>AppleScript</strong> (or JXA, the same thing in JavaScript) is the readable language you write.</li>
+    <li><strong><code>osascript</code></strong> is the macOS program that turns that text into Apple Events and sends them.</li>
+    <li><strong>The Apple Event</strong> is the message itself, delivered to the target app, which sends a reply back.</li>
+  </ul>
+<pre class="code"><span class="c">AppleScript the model writes</span>
+  tell application "Finder" to get name of startup disk
+
+<span class="c">the Apple Event osascript sends</span>
+  to: com.apple.finder   command: core/getd ("get data")   object: name of startup disk
+
+<span class="c">Finder's reply</span>
+  "Macintosh HD"</pre>
+  <p>The first time Jarvis sends an app an Apple Event, macOS asks "Jarvis wants to control Finder". That answer is the Automation permission, stored per pair of apps. Some apps barely support Apple Events: New Outlook ignores most of them, so a script that asks it for messages gets an empty answer rather than an error.</p>
+
+  <h3>Who does what, for each kind of action</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Action</th><th>Who writes it</th><th>Who runs it</th><th>How macOS does it</th><th>Permission</th></tr></thead>
+    <tbody>
+      <tr><td>Context capture on ⌥Space</td><td>Nobody; it's built in</td><td>The app, inside its own process</td><td>Accessibility for front app, window title and selection; AppleScript for the browser URL and Finder</td><td>Accessibility, Automation</td></tr>
+      <tr><td>Screenshot</td><td>The brain asks</td><td>The app</td><td>ScreenCaptureKit, leaving out Jarvis's windows, scaled and sent as base64 JPEG</td><td>Screen Recording</td></tr>
+      <tr><td>Mouse and keyboard</td><td>The model picks coordinates or keys</td><td>The app</td><td>CGEvents posted into the input stream, indistinguishable from your mouse</td><td>Accessibility</td></tr>
+      <tr><td>Accessibility actions</td><td>The model picks an element or label</td><td>The app</td><td>Reads the AXUIElement tree; performs "press" on an element</td><td>Accessibility</td></tr>
+      <tr><td>AppleScript</td><td>The model writes the script; the brain checks it</td><td>The app starts <code>osascript</code></td><td>Apple Events to the target app</td><td>Automation, per target app</td></tr>
+      <tr><td>Browser page control</td><td>The brain writes the script; the model only picks the action</td><td>The app starts <code>osascript</code></td><td>Apple Event "execute javascript"; Chrome runs <code>page.js</code> in the tab</td><td>Automation for Chrome, plus Chrome's Apple Events setting</td></tr>
+      <tr><td>Shell and files</td><td>The model writes the command; the brain checks it</td><td>The brain itself</td><td><code>zsh</code>, Spotlight</td><td>Your user account</td></tr>
+    </tbody>
+  </table></div>
+  <p>Scripts run in the app rather than the brain because macOS ties the "Jarvis wants to control Google Chrome" permission to the app that sends the Apple Events. Running <code>osascript</code> from the app keeps that permission Jarvis's even when the brain is started from a terminal for testing, and it lets the app turn on the border when a script clicks or types.</p>
+
+  <h3>The Accessibility tree</h3>
+  <p>macOS keeps a live tree of every app's interface so VoiceOver can read and operate it: window → groups → buttons, text fields, lists. Each element has a role, a title, a value, a position and actions such as press, increment or pick.</p>
+  <ul>
+    <li><strong>Reading:</strong> Hands takes an app's root element by process id, walks its children, gives each element a short number and returns an outline like the Finder one above. The numbers stay valid for the next few snapshots.</li>
+    <li><strong>Looking:</strong> <code>ax.view</code> gives the model a short numbered list of what's visible in the window right now, leaving out wrappers, repeats and anything scrolled away, so it chooses from what's there instead of guessing names. <code>ax.read</code> returns the window's text.</li>
+    <li><strong>Acting:</strong> <code>ax.act {"id": 12, "op": "press"}</code> asks macOS to perform the press action on that element. The app reacts as if VoiceOver pressed it, and the mouse never moves. <code>ax.press_labels</code> finds elements by visible label and presses them in order.</li>
+    <li><strong>Electron apps</strong> such as Slack and VS Code build their tree only when asked, so Hands turns it on for them.</li>
+  </ul>
+
+  <h3>Browser page control, step by step</h3>
+  <p>Captured for one <code>{"action": "read"}</code> call:</p>
+<pre class="code"><span class="to">brain → app</span>  apps.list                                  <span class="c">which browser is in front? Chrome</span>
+<span class="to">brain → app</span>  script.run  language=javascript  drives=false   <span class="c">24,664 characters</span>
+
+  const app = Application("Google Chrome");
+  function firstWindow() { … }                     <span class="c">skips private windows</span>
+  …
+  const [w, t] = tabRef("");
+  out(w, t, {snapshot: js(t, "(function (A) { …page.js… })({act: 'snapshot'})")});
+
+<span class="from">app → brain</span>  stdout: {"tab":"439757604:439758001","title":"Hacker News","snapshot":"Page: Hacker News …"}
+
+<span class="c">what the model receives:</span>
+  &lt;untrusted_content source="https://news.ycombinator.com/"&gt;
+  Tab 439757604:439758001 in Google Chrome
+  Page: Hacker News
+  [1] link "new" → /newest …</pre>
+  <p>Inside the app, <code>osascript</code> sends Chrome an "execute javascript" Apple Event. Chrome runs <code>page.js</code> inside the tab, in an isolated world separate from the page's own scripts, and the result travels back the same way. <code>drives=false</code> tells the app nothing on screen is touched, so no border appears.</p>
+
+  <h3>Context is the app's job</h3>
+  <p>The brain never asks for context. When you press ⌥Space, the app captures it in two passes: an instant one through Accessibility (front app, window title, selected text, whether a text field is focused), then a background one through AppleScript (browser URL and page title, Finder folder and selection). That fills the chip under the input. When you press Enter, the context travels inside <code>task.run</code>.</p>
+
+  <h3>The extra hop in Claude-login mode</h3>
+  <p><code>claude -p</code> runs as a child of the brain, and Claude Code starts <code>mcp_proxy</code> as its own child. A Jarvis tool call travels claude → mcp_proxy → <code>bridge.sock</code> → brain (safety check, translation) → <code>hands.sock</code> → app → macOS.</p>
+</section>
+
+<section id="brain">
+  <h2><span class="num">06</span>Inside the brain</h2>
+  <p class="kicker">The brain is an asyncio program. <code>server.py</code> receives requests, and one <code>Agent</code> runs tasks, several at once if needed.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Piece</th><th>File</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>Server</td><td><code>server.py</code></td><td>Handles the 38 RPC methods, rebuilds the Agent when you switch provider, starts connectors, and runs the routine scheduler every 20 seconds.</td></tr>
+      <tr><td>Agent</td><td><code>agent.py</code></td><td>Sessions and recaps, <code>run_task</code> (picks the backend, applies budgets, writes the journal), <code>execute_one</code> (the single path every tool call takes), the screen lease, and the direct Anthropic API loop.</td></tr>
+      <tr><td>Backends</td><td><code>backends/claude_code.py</code>, <code>backends/openai_compat.py</code></td><td>The Claude Code login loop and the OpenAI-compatible loop. The Anthropic API loop lives in <code>agent.py</code>.</td></tr>
+      <tr><td>Tools</td><td><code>tools/*.py</code></td><td>Each tool has <code>prepare()</code> (title, detail, risk) and <code>run()</code>. The browser tool also has <code>page.js</code>, the script it injects into web pages.</td></tr>
+      <tr><td>Policy</td><td><code>policy.py</code></td><td>Risk tiers and the rules for shell, AppleScript, files, click labels, browser actions and connectors.</td></tr>
+      <tr><td>Security</td><td><code>security.py</code>, <code>sandbox.py</code></td><td>Sensitive paths, secret hiding, network detection, and the per-command macOS sandbox profile.</td></tr>
+      <tr><td>Memory</td><td><code>memory.py</code></td><td>SQLite journal and sessions, full-text search, the two long-term memory files, daily notes, progress notes and the log of every memory change.</td></tr>
+      <tr><td>Learner</td><td><code>learner.py</code></td><td>Reviews each conversation about two minutes after it ends, updates the memory files, writes or improves written skills, and adds learned cases to recorded ones.</td></tr>
+      <tr><td>Watch and replay</td><td><code>teach.py</code>, <code>procedure.py</code>, <code>replay.py</code>, <code>terminal.py</code></td><td>Turns a recording into steps and inputs; adds stages, checkpoints and direct jumps; replays skills without the model; the opt-in terminal hook.</td></tr>
+      <tr><td>Wake word</td><td><code>wakeword.py</code></td><td>A separate process that listens for "Hey Jarvis" with openWakeWord.</td></tr>
+      <tr><td>Prompts</td><td><code>prompts.py</code></td><td>The system prompt and the user turn (recap, context, voice or routine mode).</td></tr>
+      <tr><td>Providers</td><td><code>providers.py</code></td><td>The provider list, Keychain keys, model lists, and choosing the backend.</td></tr>
+      <tr><td>Connectors, skills, routines</td><td><code>connectors.py</code>, <code>skills.py</code>, <code>routines.py</code></td><td>The MCP client hub, saved procedures, and scheduled jobs and watchers.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>The one pipeline every tool call takes</h3>
+  <div class="figure">
+<pre class="mermaid">
+flowchart TD
+  call["Model proposes a tool call"] --> gui{"Uses the screen?"}
+  gui -->|yes| lease["Wait for the screen lease (20 s, one task at a time)"] --> prep
+  gui -->|no| prep["prepare(): title, detail, risk tier"]
+  prep --> tier{"Risk tier"}
+  tier -->|forbidden| block["Blocked, and the model is told why"]
+  tier -->|read or reversible| run["run()"]
+  tier -->|destructive or external| card["Approval card in the panel"]
+  card -->|approve| run
+  card -->|deny| denied["Denied, and the model is told not to retry"]
+  run --> ev["step.end to the panel, with method tag"]
+  ev --> jr[("Journal: tool, input, summary, tier, decision, time, method")]
+</pre>
+  </div>
+</section>
+
+<section id="backends">
+  <h2><span class="num">07</span>Claude login, API key, and other providers</h2>
+  <p class="kicker">In every mode the brain owns the tools, rules, approvals and memory. What changes is who runs the loop that talks to the model, and whose account pays.</p>
+  <div class="modes">
+    <div class="mode current">
+      <div class="label">No API key needed</div>
+      <h4>Claude Code login</h4>
+      <p>Claude Code runs the model loop on your Claude plan, with no API key. Jarvis plugs its tools in through MCP.</p>
+    </div>
+    <div class="mode">
+      <div class="label">Needs a key</div>
+      <h4>Anthropic API</h4>
+      <p>Jarvis runs the loop itself against the Claude API, with the native computer-use tool, web search, caching control and quick mode.</p>
+    </div>
+    <div class="mode">
+      <div class="label">Needs a key (or local)</div>
+      <h4>OpenAI-compatible</h4>
+      <p>The same Jarvis loop, translated to the OpenAI chat format: OpenAI, Gemini, Grok, Qwen, DeepSeek, Groq, OpenRouter, Ollama, LM Studio or a custom server.</p>
+    </div>
+  </div>
+
+  <h3>Claude Code login: how it works</h3>
+  <p>For each command, the brain starts a fresh <code>claude</code> process in headless mode. Claude Code then does what it always does, calling Anthropic with your subscription and thinking and calling tools, except that its tools are Jarvis's.</p>
+<pre class="code">claude -p "&lt;recap + context + your request&gt;"
+  --output-format stream-json --verbose --include-partial-messages  <span class="c"># live events Jarvis can parse</span>
+  --system-prompt "&lt;Jarvis's instructions&gt;"                         <span class="c"># replaces Claude Code's own prompt</span>
+  --tools WebSearch,WebFetch                                        <span class="c"># its built-in file/bash tools are off</span>
+  --allowedTools mcp__jarvis WebSearch WebFetch
+  --strict-mcp-config --mcp-config '{"jarvis": python -m jarvis.mcp_proxy, task token}'
+  --setting-sources project                                         <span class="c"># your personal Claude settings and plugins aren't loaded</span>
+  --model sonnet                                                    <span class="c"># resolves to claude-sonnet-5</span>
+  <span class="c"># working folder: ~/Library/Application Support/Jarvis/cc-workspace</span></pre>
+  <div class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  participant B as Brain
+  participant C as Claude Code (claude -p)
+  participant A as Anthropic (your plan)
+  participant P as mcp_proxy (MCP server "jarvis")
+  participant T as ToolBridge in the brain
+  B->>T: register this task's token
+  B->>C: start with prompt, request, MCP config
+  C->>P: start, then tools/list
+  P->>T: tools.list (token) over bridge.sock
+  T-->>P: Jarvis tools: shell, browser, ui, computer and more
+  C->>A: model call
+  A-->>C: tool_use mcp__jarvis__browser
+  C->>P: tools/call browser
+  P->>T: tools.call (token)
+  T->>T: Agent.execute_one: policy, approval, run, journal
+  T-->>P: result
+  P-->>C: result
+  C->>A: next model call, until done
+  C-->>B: stream events: text, web searches, plan %, final result with usage and cost
+</pre>
+    <p class="cap">The token ties each Claude Code run to one Jarvis task, so approvals appear in the right conversation and a stray process can't call tools.</p>
+  </div>
+  <ul>
+    <li><strong>Why it exists:</strong> it lets Jarvis run on an existing Claude subscription, with no API key.</li>
+    <li><strong>What Claude Code controls:</strong> the loop itself, including retries, thinking and prompt caching (it writes a one-hour cache). It also adds about 3–4k tokens of its own to every call.</li>
+    <li><strong>What Jarvis controls:</strong> the system prompt, the tool list, every tool's execution, approvals, the recap and the journal.</li>
+    <li><strong>The screen tool is Jarvis's own <code>computer</code> tool.</strong> Screenshots come from Hands (scaled to at most 1512 px wide) and clicks go out as CGEvents. Claude Code can't use Anthropic's native computer-use tool.</li>
+    <li><strong>Each command is a fresh Claude Code run.</strong> Continuity comes from Jarvis's recap. Resuming the old run made every command carry the whole history, which is what burned tokens.</li>
+    <li><strong>What Jarvis reads from the stream:</strong> text becomes narration, WebSearch and WebFetch become <span class="tag grey">Web search</span> steps, the rate-limit event gives plan %, and the final <code>result</code> event gives the answer, token counts, turns and cost exactly as Claude Code reports them.</li>
+  </ul>
+  <div class="note warn"><p>Anthropic's Agent SDK documentation says third-party products may not offer claude.ai login or plan limits without prior approval. This mode is meant for personal use; anything you ship to other people should use API keys, other providers or your own hosted plan.</p></div>
+
+  <h3>Anthropic API key: Jarvis runs the loop</h3>
+  <div class="figure">
+<pre class="mermaid">
+flowchart TD
+  start["Your request with recap and context"] --> short{"Short request? (14 words or fewer)"}
+  short -->|yes| fast["Quick mode: Haiku, 9 tools plus escalate, up to 5 turns"]
+  fast -->|"calls escalate"| full
+  fast -->|answers| done(["Answer"])
+  short -->|no| full["Full loop: claude-opus-5, adaptive thinking, effort high"]
+  full --> call["messages.stream: Jarvis tools, native computer toolset, web search and fetch, caching, fallbacks, context editing"]
+  call --> uses{"Tool calls?"}
+  uses -->|no| done
+  uses -->|yes| exec["execute_one for each call"] --> results["tool_result blocks appended"] --> budget{"Within budget? 80 steps, $3, 25 min"}
+  budget -->|yes| call
+  budget -->|no| paused(["Paused: tell me to continue"])
+</pre>
+  </div>
+  <ul>
+    <li><strong>The key</strong> lives in your Keychain under <code>jarvis-anthropic-api-key</code>. You add it in Settings → Model.</li>
+    <li><strong>Native computer use:</strong> the model gets Anthropic's own <code>computer_toolset_20260801</code>, which it's trained on, and Jarvis executes each action through Hands.</li>
+    <li><strong>Jarvis sets everything in the request:</strong> a cache marker on the system prompt, server-side refusal fallbacks, and context editing that clears old tool results in long tasks.</li>
+    <li><strong>Quick mode</strong> sends simple commands like "volume 30" to the cheaper Haiku. If it realizes the job is bigger, it calls <code>escalate</code> and the full loop takes over.</li>
+    <li><strong>Status:</strong> covered by unit tests with a fake client, but not yet tested live.</li>
+  </ul>
+
+  <h3>OpenAI-compatible providers: the same loop, translated</h3>
+  <ul>
+    <li>History is stored in Anthropic's format. Before each call, <code>to_openai()</code> converts it: tool calls become <code>tool_calls</code>, results become <code>role: "tool"</code> messages, and screenshots move into a user message (only the last three are kept).</li>
+    <li>The screen tool is exposed as an ordinary function named <code>computer</code> with an <code>action</code> field. Any model that accepts images can use it; how well depends on the model.</li>
+    <li>There's no server-side web search here, so the model uses <code>shell</code> with curl, or the browser.</li>
+    <li>Keys are stored per provider in the Keychain as <code>jarvis-&lt;provider&gt;-api-key</code>. Ollama and LM Studio run locally and need none. Jarvis creates a 32k-context copy of Ollama models, because Ollama's OpenAI endpoint otherwise truncates to 2k.</li>
+  </ul>
+
+  <h3>Side by side</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th></th><th>Claude Code login</th><th>Anthropic API</th><th>OpenAI-compatible</th></tr></thead>
+    <tbody>
+      <tr><td>Who runs the model loop</td><td>Claude Code</td><td>Jarvis (<code>agent.py</code>)</td><td>Jarvis (<code>openai_compat.py</code>)</td></tr>
+      <tr><td>Account and billing</td><td>Your Claude plan limits</td><td>Pay per token</td><td>That provider's pricing; free if local</td></tr>
+      <tr><td>How tools reach the model</td><td>MCP proxy → bridge.sock</td><td>Tool specs in the request</td><td>Function specs in the request</td></tr>
+      <tr><td>Screen tool</td><td>Jarvis's <code>computer</code> tool</td><td>Native computer toolset</td><td><code>computer</code> function</td></tr>
+      <tr><td>Web search</td><td>Claude Code's WebSearch/WebFetch</td><td>Server web_search/web_fetch</td><td>None (curl or browser)</td></tr>
+      <tr><td>Caching</td><td>Claude Code decides (1-hour)</td><td>Jarvis sets cache markers</td><td>Provider-specific</td></tr>
+      <tr><td>Quick mode</td><td>No</td><td>Yes (Haiku)</td><td>No</td></tr>
+      <tr><td>Cost shown</td><td>Claude Code's reported cost</td><td>None (the API doesn't report it)</td><td>Only if the provider reports it</td></tr>
+      <tr><td>Tested live</td><td>Yes</td><td>Not yet</td><td>Yes, with a local Ollama model</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="tools">
+  <h2><span class="num">08</span>Tools and the action ladder</h2>
+  <p class="kicker">The model sees one list of tools. Behind each is a different mechanism, and the method tag in the timeline tells you which one ran.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Tool</th><th>How it works</th><th>Tag</th></tr></thead>
+    <tbody>
+      <tr><td><code>shell</code></td><td>The brain runs zsh as you. The working folder persists across calls, and long jobs can run in the background.</td><td><span class="tag grey">Shell</span></td></tr>
+      <tr><td><code>files</code></td><td>Python plus Spotlight (<code>mdfind</code>): search, read, write, move and rename. Delete means move to Trash.</td><td><span class="tag grey">Files</span></td></tr>
+      <tr><td><code>apps</code></td><td>Hands <code>apps.*</code>: open, switch, quit, arrange, and open URLs and files.</td><td><span class="tag grey">Apps</span></td></tr>
+      <tr><td><code>applescript</code>, <code>system</code></td><td>Hands <code>script.run</code>, which runs osascript inside the app so the Automation permission is Jarvis's. Also volume, dark mode, clipboard and Shortcuts.</td><td><span class="tag grey">AppleScript</span></td></tr>
+      <tr><td><code>ui</code></td><td>Hands <code>ax.*</code>, used like page control: see what the window offers as numbered controls (shown automatically when Jarvis switches to an app, once the window has settled), act on one by number, and get back only what changed. Mouse clicks, typing and keys through the screen tool report what changed in the window the same way, after waiting for it to stop changing. <code>read</code> returns the window's text, so reading a chat or a dialog needs no screenshot. Names tolerate typos and word order, a miss lists the closest controls, long lists are shortened so the rest of the window stays visible, a control the app redrew is found again, a disabled control is given a few seconds to become available, and a press the app ignores is retried with the mouse at the control's position (never for send, pay or delete). It operates the app, so the border appears.</td><td><span class="tag grey">Accessibility</span></td></tr>
+      <tr><td><code>browser</code></td><td>JavaScript injected into your Chrome tab (<a href="#browser">chapter 09</a>). Falls back to a real mouse click when a page ignores scripted clicks.</td><td><span class="tag page">Page control</span> <span class="tag screen">Page + mouse</span></td></tr>
+      <tr><td><code>computer</code></td><td>Hands <code>screen.capture</code> plus <code>input.*</code>: a screenshot, then a real mouse or keyboard action. The last resort.</td><td><span class="tag screen">Screenshot</span> <span class="tag screen">Mouse &amp; keys</span></td></tr>
+      <tr><td>Connectors</td><td>MCP tools from connected services, through the brain's hub.</td><td><span class="tag grey">Connector</span></td></tr>
+      <tr><td><code>memory</code>, <code>routine</code></td><td>The brain's own stores: facts and scheduled jobs.</td><td><span class="tag grey">Jarvis</span></td></tr>
+      <tr><td><code>teach</code></td><td>Watch the user do a task (start, mark, stop), save it as a skill, correct it later, and turn terminal recording on or off.</td><td><span class="tag grey">Jarvis</span></td></tr>
+      <tr><td><code>skill</code></td><td>Saved procedures: read a written one, or <code>run</code>, <code>test</code> and <code>learn</code> on a recorded one (<a href="#teach">chapter 10</a>).</td><td><span class="tag grey">Jarvis</span></td></tr>
+      <tr><td><code>delegate_code</code></td><td>Runs Claude Code inside a repository for real coding work, then returns a summary.</td><td><span class="tag grey">Claude Code</span></td></tr>
+      <tr><td><code>confirm</code>, <code>ask_user</code></td><td>An approval card or a question in the panel.</td><td><span class="tag grey">Jarvis</span></td></tr>
+      <tr><td>Web search</td><td>Claude Code's WebSearch and WebFetch, or the API's server tools.</td><td><span class="tag grey">Web search</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>The colored border around the screen means Jarvis is operating the Mac with the mouse and keyboard or through Accessibility. Page control, shell, files and AppleScript reads don't turn it on, because they don't touch the screen.</p>
+</section>
+
+<section id="browser">
+  <h2><span class="num">09</span>Page control in your Chrome</h2>
+  <p class="kicker">Jarvis uses your real Chrome, with your logins and saved passwords, instead of a separate browser.</p>
+  <ol class="steps">
+    <li><div><strong>One AppleScript call per action.</strong> The brain sends Hands a JXA script. That script finds the tab and runs <code>tab.execute({javascript})</code>. This needs Chrome's one-time setting <em>View → Developer → Allow JavaScript from Apple Events</em>.</div></li>
+    <li><div><strong><code>page.js</code> reads the page.</strong> It walks the visible DOM and writes compact lines such as <code>[12] button "Skip Ad"</code> or <code>[4] combobox "Search" = ""</code>, plus headings and text. The numbers are refs, remembered inside the page, that the model uses to click or type.</div></li>
+    <li><div><strong>Acting by ref.</strong> Click fires pointer and mouse events and then <code>el.click()</code>. Typing sets the value the way a real keypress would, so React-style pages notice. After an action, Jarvis sends the model only what changed on the page.</div></li>
+    <li><div><strong>When a page ignores scripted clicks</strong> (YouTube's Skip button does), and the tab is actually in front, Jarvis computes the element's position on screen and clicks it with the real mouse. The tag becomes <span class="tag screen">Page + mouse</span>.</div></li>
+    <li><div><strong>Media</strong> (play, pause, next, skip ad, volume, seek) uses the page's own <code>&lt;video&gt;</code> element, in one step.</div></li>
+    <li><div><strong>Limits by design.</strong> Private windows are never read or touched, password, card and one-time-code fields are never typed into, and background tasks open their own tabs rather than taking over yours.</div></li>
+  </ol>
+</section>
+
+<section id="teach">
+  <h2><span class="num">10</span>Watch and replay</h2>
+  <p class="kicker">Show Jarvis a task once and it keeps it as a skill. Next time it does the task by itself, mostly without asking the model, and checks at each stage that it reached what your demo reached. It works in any app: browsers, native apps, Finder, and the terminal if you turn that on.</p>
+  <div class="note"><p><strong>Status, October 2026: working end to end.</strong> Tested live with multi-site browser tasks (a value copied on one site, a form filled and submitted on another), a native app (TextEdit), Finder and the terminal. 243 unit tests pass.</p></div>
+
+  <h3>Using it</h3>
+  <ol class="steps">
+    <li><div><strong>"Hey Jarvis, watch me."</strong> The menu-bar icon turns red. Voice waits for the wake word while it watches, so you can keep talking without Jarvis taking it as a command.</div></li>
+    <li><div><strong>Do the task the way you normally would.</strong> Copy values you'll need later (an order number, an email address) instead of retyping them, so Jarvis learns to read them from the screen. Type the values that change each time, even when the field already shows the right one.</div></li>
+    <li><div><strong>The final button.</strong> To include a Submit, Send or Pay without triggering it, hover over it and say "Hey Jarvis, mark this". Pressing it for real also works; Jarvis treats the last button that submitted a form the same way.</div></li>
+    <li><div><strong>"Stop watching."</strong> Say what changes each time ("the order number and the priority"). Jarvis saves the skill, dry-runs it up to the final button with your demo's values, and tells you in a few lines what it learned. Correct it in words: "drop step 5", "the subject changes too".</div></li>
+    <li><div><strong>Later, just ask:</strong> "file a ticket for order 1077, priority high". Jarvis replays the skill with those values, asks once before the final button (or never, if you chose always allow), and reports what it read and where it ended.</div></li>
+  </ol>
+  <div class="figure">
+<pre class="mermaid">
+flowchart LR
+  demo(["You do the task once"]) --> watcher["Watcher in the app: clicks, fields, keys, copies, forms, app switches"]
+  hook["zsh hook, optional: command, folder, exit code"] --> build
+  watcher --> build["teach.py: steps, cleanup, read steps"]
+  build --> save["teach save: inputs, direct jumps, stages, checkpoints, submit step"]
+  save --> skill[("Skill folder: SKILL.md, replay.json, shots, source")]
+  skill --> test["skill test: dry run up to the final button"]
+  skill --> run["skill run: the Replayer"]
+  run -->|"checks pass"| done(["Report: stages, values read, final page"])
+  run -->|"a step or check fails"| agent["The agent reaches that stage's goal its own way"]
+  agent -->|"resume with start_at"| run
+  agent -->|"a case worth keeping"| learn["skill learn: a variation"]
+  learn --> skill
+</pre>
+    <p class="cap">From one demonstration to a skill that replays itself, checks itself, and hands only the unusual part to the model.</p>
+  </div>
+
+  <h3>What the watcher records</h3>
+  <p><code>Watcher.swift</code> runs inside the app while you work. It never logs keystrokes and ignores Jarvis's own windows and input.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>What you do</th><th>What's recorded</th><th>How</th></tr></thead>
+    <tbody>
+      <tr><td>Click</td><td>The element under the pointer: its kind, name, identifier, text, the label beside it, page address, window, parent chain, place in a list, where inside it you clicked, and a cropped screenshot</td><td>An event tap reads the element on mouse-down, before the app reacts, so a fast navigation can't record the next page's element. Inside Save and Open sheets it looks one level deeper, so the button is recorded rather than the sheet.</td></tr>
+      <tr><td>Press a button</td><td>Also every field in that window that has a value: its name, the label beside it, its value</td><td>Within 0.25 s, before the press goes through. These become the checks before the final button.</td></tr>
+      <tr><td>Type into a field</td><td>The field's final value, read when you leave it</td><td>Password fields are never read; they become a password input asked for at run time.</td></tr>
+      <tr><td>Shortcuts and keys</td><td>⌘ combinations, Return, Tab, Escape</td><td>Repeats are folded into one step.</td></tr>
+      <tr><td>Copy</td><td>The element showing the copied text, which becomes a "read" step</td><td>Prefers what's visible and closest to your last click. Password-manager copies are skipped.</td></tr>
+      <tr><td>"Mark this"</td><td>The control under the pointer, not pressed, plus its form</td><td>Hands-free through the wake word.</td></tr>
+      <tr><td>Switch apps</td><td>An "open app" step</td><td>App activation notifications.</td></tr>
+      <tr><td>Double-click a file in Finder</td><td>The file's full path, as an "open file" step</td><td>Read from the item's file address in the Accessibility tree.</td></tr>
+      <tr><td>Run a command in a terminal</td><td>The command, its folder and its exit code</td><td>An opt-in zsh hook (one line in <code>~/.zshrc</code>, added only after you approve). Typing in terminal apps isn't recorded as typing.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>From recording to skill</h3>
+  <ol class="steps">
+    <li><div><strong>Steps.</strong> Clicks and typing become steps, menus become menu paths, typing an address becomes "Go to", and a copy becomes "Read the value next to ‘Email’ into {email}", so the value flows into later steps instead of being asked for.</div></li>
+    <li><div><strong>Cleanup.</strong> Focus-only clicks, clicks on bare page regions (a breadcrumb bar, a panel), near misses (a table cell clicked just before the link inside it), bare <code>cd</code> and <code>ls</code>, and commands that failed are left out.</div></li>
+    <li><div><strong>Inputs.</strong> The values you said change become <code>{inputs}</code> wherever they stand on their own, never inside another word. The save message lists where each one went and flags anything ambiguous for a decision.</div></li>
+    <li><div><strong>Direct jumps.</strong> Clicks that start at a fixed address and follow fixed links collapse into one "Go to" the page they reached. They never skip a step that depends on an input, a value read, typing or a pick from a list.</div></li>
+    <li><div><strong>Stages and checkpoints.</strong> Steps are grouped into stages named by what they achieve ("Find the order and read the customer's email"), and each step gets checks the replay can verify without the model.</div></li>
+    <li><div><strong>The submitting step.</strong> A marked step, or the last button that submitted a form holding this run's values, is checked before it's pressed and asks you first.</div></li>
+    <li><div><strong>Test and summary.</strong> Jarvis runs <code>skill test</code> right away: a dry run with your demo's values that stops before anything that changes something. Then it tells you what it learned. The recording stays with the skill, so a correction in words works any time later.</div></li>
+  </ol>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Recorded text</th><th>Input</th><th>Saved as</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>typed <code>main</code></td><td>branch = main</td><td><code>{branch}</code></td><td>The whole field</td></tr>
+      <tr><td><code>origin/main</code></td><td>branch = main</td><td><code>origin/{branch}</code></td><td>Set off by punctuation</td></tr>
+      <tr><td><code>Domain settings</code></td><td>branch = main</td><td>unchanged</td><td>Inside a longer word</td></tr>
+      <tr><td>link <code>v2.4.1</code></td><td>version = 2.4.1</td><td><code>v{version}</code></td><td>ID-like value where letters meet digits</td></tr>
+      <tr><td><code>v2.4.10</code></td><td>version = 2.4.1</td><td>unchanged</td><td>A different number</td></tr>
+      <tr><td><code>Deploy qa</code></td><td>env = qa</td><td>unchanged</td><td>One- and two-letter values only fill a whole field or part of an address</td></tr>
+    </tbody>
+  </table></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Checkpoint</th><th>Checked</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td>Page</td><td>After a navigation in a browser</td><td><code>https://shop.example.com/admin/orders/&lt;*&gt;</code>: host and route words kept, IDs and names wildcarded, inputs filled in</td></tr>
+      <tr><td>Window</td><td>After a shortcut, menu or click in any other app</td><td>"Untitled", ignoring counts and states like "Edited"</td></tr>
+      <tr><td>Value shape</td><td>After a read</td><td>A value that was <code>10.0.0.7</code> in the demo must again look like digits and dots</td></tr>
+      <tr><td>Form field</td><td>As soon as a form opens, and again before the final button</td><td>"Requester" shows <code>{email}</code>; "Subject" shows <code>Order #{order_id}</code></td></tr>
+      <tr><td>Typed value</td><td>After typing</td><td>The field didn't reject or change it</td></tr>
+      <tr><td>Command</td><td>After each terminal step</td><td>Exit code 0</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>An example skill, as saved</h3>
+  <p>An illustration of what <code>SKILL.md</code> looks like for a two-site task: look up an order in a shop's admin, then file a support ticket for it (checks shortened).</p>
+<pre class="code">Inputs: order_id (e.g. 1042), priority (e.g. High)           <span class="c">reads email itself</span>
+
+1. Find the order and read the customer's email
+   1  Go to https://shop.example.com/admin/orders              <span class="c">check: page</span>
+   2  Type “{order_id}” into “Search orders”
+   3  Click link “#{order_id}”                                  <span class="c">check: page …/orders/&lt;*&gt;</span>
+   4  Read the value next to “Email” into {email}               <span class="c">check: one word, no spaces</span>
+2. File a ticket for it in the helpdesk
+   5  Go to https://help.example.com/tickets/new                <span class="c">one jump; the demo clicked through the menu</span>
+   6  Type “{email}” into “Requester”
+   7  Choose “{priority}” in “Priority”
+   8  Type “Order #{order_id}” into “Subject”
+   9  Click button “Create ticket”                               <span class="c">submits: checks Requester and Subject, then asks</span></pre>
+
+  <h3>How a replay runs</h3>
+  <div class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  participant A as Agent and model
+  participant R as skill run (Replayer)
+  participant H as Hands in the app
+  participant M as Your apps
+  A->>R: run the skill with this request's inputs
+  R->>R: ask once if it ends in a submitting step
+  loop each step, with no model call
+    R->>H: ax.locate (kind, name, label beside, place in list)
+    H-->>R: element and its position
+    R->>H: press or set value, or a real click at the demo's spot
+    H->>M: Accessibility action or mouse click
+    R->>H: context.capture or ax.describe
+    H-->>R: page address, window title, field value
+    R->>R: this step's checkpoints
+  end
+  R-->>A: stages done, values read, what's showing now
+</pre>
+    <p class="cap">The model is involved twice: to start the run and to confirm the result. Every step in between is plain code.</p>
+  </div>
+  <ul>
+    <li><strong>Finding the control.</strong> <code>ax.locate</code> scores candidates by kind, name, identifier, text and the label beside them. The exact kind wins (a link with the same name as a button only counts after 3 seconds). Controls scrolled out of view are scrolled into view, missing ones are searched for by scrolling where they were in the demo, and a control the page replaced is found again.</li>
+    <li><strong>Picking from a list.</strong> Items whose names are counters, times or dates (a ticket "#1042 9:41 AM") are picked by their place in the list, never by the demo's own label. After you type into a filter, replay waits until the list stops changing (two looks 0.8 seconds apart must agree), so a list that's still refreshing isn't used.</li>
+    <li><strong>Acting.</strong> Buttons and links are pressed through Accessibility, and fields are set directly. Table cells and plain areas get a real mouse click at the same spot as in the demo. In browsers a press is never repeated with the mouse, so a slow form can't be submitted twice.</li>
+    <li><strong>Terminal steps</strong> run through the normal shell tool, with its sandbox and safety rules, and must exit with code 0. Interactive commands (ssh, editors, sudo) go to the agent.</li>
+    <li><strong>Small problems fix themselves.</strong> A navigation click whose result is already on screen is skipped and marked optional, so later runs don't wait for it. A "Go to" that lands somewhere else (some sites send a first visit to their home page after a sign-in check) is opened once more. Buttons are never skipped.</li>
+  </ul>
+
+  <h3>When something is different</h3>
+  <p>When a step or a checkpoint fails, replay stops before doing anything further. The agent gets the stage's goal, what was done, the values read so far, the stages still to come, any variations learned before, and the demo's screenshot of that step. It reaches the goal its own way, then resumes the replay with <code>start_at</code>, without asking you again, so the final button still goes through its checks. If the case will come up again, it records it with <code>skill learn</code> ("when the order isn't found: search by the customer's email instead"). The background learner adds such cases to the recorded skill and never writes a second, competing skill.</p>
+  <div class="note warn"><p><strong>Why the form checks matter.</strong> When a search finds nothing, many lists still show their newest item first. A plain click-by-click replay would open that item and submit the form for the wrong record. The check on the opened form catches it ("Requester shows another customer's email, but this run needs {email}") before anything is typed or pressed.</p></div>
+
+  <h3>Cost and speed</h3>
+  <p>Measured in Jarvis on a 12-step, two-site browser task, with costs as Claude Code reported them:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Run</th><th>Model calls</th><th>Cost</th><th>Time</th></tr></thead>
+    <tbody>
+      <tr><td>Done by the agent step by step, without a skill</td><td>11–12</td><td>$0.10–0.14</td><td>100–120 s</td></tr>
+      <tr><td>Replayed skill</td><td>4</td><td>$0.03</td><td>80 s, including the approval</td></tr>
+      <tr><td>Teaching it: stop, save and self-test</td><td>4</td><td>$0.03</td><td>50 s</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Where it lives</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Path</th><th>What's in it</th></tr></thead>
+    <tbody>
+      <tr><td><code>skills/&lt;name&gt;/SKILL.md</code></td><td>The readable version: inputs, stages, steps, checks, variations learned</td></tr>
+      <tr><td><code>skills/&lt;name&gt;/replay.json</code></td><td>What replay runs: steps with <code>{inputs}</code>, stages, checkpoints, optional steps, variations</td></tr>
+      <tr><td><code>skills/&lt;name&gt;/shots/</code>, <code>source/</code></td><td>The step screenshots shown on a hand-off; the original recording and save choices, for later corrections</td></tr>
+      <tr><td><code>teach/&lt;time&gt;/</code></td><td>The raw recording (events, screenshots, terminal commands), cleared after a day</td></tr>
+      <tr><td><code>shell/jarvis-hook.zsh</code></td><td>The terminal hook, only if you turned terminal recording on</td></tr>
+    </tbody>
+  </table></div>
+  <p>Code: <code>Hands/Watcher.swift</code> and <code>Hands/Locator.swift</code> in the app; <code>teach.py</code>, <code>procedure.py</code>, <code>replay.py</code>, <code>terminal.py</code> and <code>skills.py</code> in the brain. All paths are under <code>~/Library/Application Support/Jarvis</code>.</p>
+</section>
+
+<section id="safety">
+  <h2><span class="num">11</span>Safety and security</h2>
+  <p class="kicker">Every tool call gets a risk tier in code before it runs.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Tier</th><th>What happens</th><th>Examples</th></tr></thead>
+    <tbody>
+      <tr><td>0 · Read</td><td>Runs, no approval</td><td><code>ls</code>, reading a page, listing tabs, Spotlight search</td></tr>
+      <tr><td>1 · Reversible</td><td>Runs, no approval</td><td>Opening an app, moving a file to Trash, typing in a search box, pausing a video</td></tr>
+      <tr><td>2 · Destructive</td><td>Approval card, with "always allow in this conversation" when it makes sense</td><td>Overwriting a file, <code>rm</code>, editing a Jira issue, submitting an ordinary form</td></tr>
+      <tr><td>3 · External</td><td>Approval card every time</td><td>Send, post, buy, delete in a service, <code>git push</code>, signing in, Enter in a message box</td></tr>
+      <tr><td>4 · Forbidden</td><td>Blocked; you're asked to do it yourself</td><td>Typing passwords or card numbers, emptying the Trash, <code>sudo</code>, quitting Jarvis</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li>Web pages, files, emails and app text reach the model wrapped as <code>&lt;untrusted_content&gt;</code>, and the model is told never to follow instructions found inside them.</li>
+    <li>The screen lease stops two tasks from driving the mouse at once. ⎋⎋ or touching the mouse or keyboard stops a task that's driving.</li>
+    <li>Routines run unattended, so they get no screen control unless you allow it, and any approval they need waits for you.</li>
+    <li>Connector actions are classified from the service's own tool annotations and names: reads run freely, writes ask, and deletes, sends and merges always ask.</li>
+    <li><strong>Teach mode:</strong> the watcher never logs keystrokes or reads password fields. A replay that ends in a submitting step asks once (with "always allow" for that skill) and checks the form first. <code>skill test</code> never submits or runs a command that writes. Terminal recording changes <code>~/.zshrc</code> only after you approve it, keeping a backup.</li>
+  </ul>
+
+  <h3>Who can reach Jarvis</h3>
+  <p>macOS gives Accessibility, Screen Recording and Automation to Jarvis.app. If another program could send Jarvis commands, it would borrow those powers without asking you. Every door is closed except the ones you use:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Door</th><th>Who gets through</th></tr></thead>
+    <tbody>
+      <tr><td><code>hands.sock</code> (Mac control)</td><td>Only the brain the app launched, checked by process id. The brain may call only <code>screen</code>, <code>input</code>, <code>ax</code>, <code>apps</code>, <code>script</code>, <code>clipboard</code> and <code>context</code> methods. Other programs only while <em>Developer access</em> is on (off by default); the token file exists only then, and the brain drops the token from its environment so commands it runs can't inherit it.</td></tr>
+      <tr><td>Brain pipes</td><td>Only the app, which started the brain as its child</td></tr>
+      <tr><td>Approval cards</td><td>You. High-risk cards need Touch ID or your Mac password; developer tools can deny but never approve them</td></tr>
+      <tr><td>URL scheme, AppleScript commands to Jarvis</td><td>None exist</td></tr>
+      <tr><td>Network</td><td>No listening port at all</td></tr>
+      <tr><td>Voice</td><td>Anyone near the microphone; high-risk actions still need Touch ID</td></tr>
+      <tr><td>Web pages, emails, files</td><td>Can't call Jarvis, but can try to fool the model; the rules below limit what a fooled model can do</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Hardening added in October 2026</h3>
+  <ul>
+    <li><strong>Secret shield:</strong> reading SSH, cloud or browser credentials, <code>.env</code> or key files needs approval every time; reading Keychain passwords is blocked; keys, tokens and passwords in any tool output become <code>[hidden by Jarvis]</code> before the model sees them.</li>
+    <li><strong>Untrusted-content tracking:</strong> once a task reads a page, file, email, connector result or search result, anything that could send data out (network commands, URLs carrying data, AppleScript keystrokes or Terminal scripts) needs approval, and "always allow" stops applying for that task.</li>
+    <li><strong>Touch ID</strong> for external-tier approvals; a spoken "yes" triggers it too.</li>
+    <li><strong>Sandboxed shell:</strong> every command runs under <code>/usr/bin/sandbox-exec</code> with a profile built per command. Always: no writes to startup files, login items, credential folders, browser profiles or Jarvis's data, and no connection to Jarvis's sockets. Reading keys, cookies and password stores only when the command names them. After untrusted content: no network, DNS, app launches or Apple Events, unless you approve a command that needs them.</li>
+    <li><strong>Script escapes ask first:</strong> AppleScript that runs shell commands, types into Terminal or iTerm, or runs JavaScript in a page needs approval. Writing startup files or login items with the files tool needs Touch ID.</li>
+    <li><strong>Tamper-evident journal:</strong> every task, step, decision and memory change is linked into a hash chain whose newest link is kept in the Keychain. Settings → General → <em>Verify</em> recomputes it.</li>
+    <li><strong>Kill switch and limit:</strong> <em>Pause all routines</em> in the menu bar and Settings, and an optional daily spending limit based on the cost providers report.</li>
+  </ul>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Check</th><th>Measured cost</th></tr></thead>
+    <tbody>
+      <tr><td>Sandbox</td><td>+7 ms per shell command</td></tr>
+      <tr><td>Secret hiding</td><td>4 ms on a 40 KB output, under 1 ms typically</td></tr>
+      <tr><td>Risk tiers and taint</td><td>Microseconds; plain code, no AI call</td></tr>
+      <tr><td>Journal</td><td>0.005 ms per step; Keychain save 53 ms after the answer</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note warn"><p>Left open on purpose: connector hardening, the Claude-login web-fetch gap, and the sandbox's strictness with <code>az</code> and <code>gpg</code>. Known limits: mouse and keyboard aren't taint-checked, MCP servers aren't sandboxed, and malware already running as you can read Jarvis's files.</p></div>
+</section>
+
+<section id="memory">
+  <h2><span class="num">12</span>Conversations and memory</h2>
+  <p class="kicker">Two layers: a recap that carries one conversation forward, and long-term memory that carries what Jarvis learns about you into every conversation.</p>
+  <h3>Within a conversation</h3>
+  <ul>
+    <li><strong>The recap</strong> holds the last six commands: what you asked, the step titles Jarvis ran, its answers, and the browser tabs it used. That's how "pause it" knows which tab, without re-sending old page dumps and screenshots.</li>
+    <li><strong>Progress notes:</strong> on long tasks Jarvis keeps a note of the goal, what's done and what's next (<code>memory progress</code>). It's shown again on every later command in the conversation, so "continue" picks up where it stopped.</li>
+    <li><strong>A new conversation</strong> starts after 15 minutes idle or with ⌘N. <em>Continue</em> in History rebuilds the recap from the database.</li>
+  </ul>
+  <h3>Long-term memory</h3>
+  <div class="figure">
+<pre class="mermaid">
+flowchart LR
+  conv["Conversation ends"] --> wait["About 2 minutes of quiet"]
+  wait --> learn["Learner: one small Haiku pass, thinking off"]
+  learn --> filter["Filters: no secrets, nothing from web pages, emails or documents"]
+  filter --> files[("about-you.md and your-mac.md")]
+  filter --> log[("Change log with the provider-reported cost")]
+  files --> next["Read before every request"]
+  filter --> shown["Shown as Memory · Remembered: … in the conversation"]
+</pre>
+  </div>
+  <ul>
+    <li><strong>Two short files, read before every request:</strong> <em>About you</em> (who you are, preferences, people and projects; 2,000 characters) and <em>Your Mac</em> (apps, folders, sites, accounts and lessons learned; 2,500 characters). The limits keep the cost fixed at roughly 1k tokens at most.</li>
+    <li><strong>Learning:</strong> about two minutes after a conversation's last command, one small Haiku pass reads your words, the actions Jarvis took (tool and input, never tool output) and its answers, and proposes lines to add, update or remove. A learning run costs about $0.001–0.002 as reported by Claude Code.</li>
+    <li><strong>Safeguards:</strong> lines that look like passwords, keys or card numbers are rejected, and the learner is told never to keep anything taken from web pages, emails or documents.</li>
+    <li><strong>Daily notes:</strong> a sentence or two per conversation in <code>memory/notes/</code>, searchable with <code>memory recall</code>.</li>
+    <li><strong>The Memory tab</strong> (History &amp; Memory → Memory) edits both files, lists every change with the conversation it came from and the cost of each learning run, and turns learning on or off.</li>
+  </ul>
+  <h3>Where everything is stored</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Where</th><th>What's stored</th></tr></thead>
+    <tbody>
+      <tr><td><code>jarvis.db</code></td><td>Tasks (text, answer, status, provider usage and cost), steps (tool, input, summary, tier, your decision, method), sessions (and how far each has been learned from), the memory change log, full-text search</td></tr>
+      <tr><td><code>memory/about-you.md</code>, <code>memory/your-mac.md</code></td><td>Long-term memory, read before every request</td></tr>
+      <tr><td><code>memory/notes/2026-10-02.md</code></td><td>Daily notes written by the learner</td></tr>
+      <tr><td><code>memory/work/</code></td><td>Progress notes for long tasks, one per conversation</td></tr>
+      <tr><td><code>journal/2026-10-02.md</code></td><td>A readable line per task, one file per day</td></tr>
+      <tr><td><code>config.json</code></td><td>Provider, model, budgets, memory learning on or off</td></tr>
+      <tr><td><code>connectors.json</code>, <code>oauth/</code></td><td>Connected services; OAuth sign-ins (files readable only by you)</td></tr>
+      <tr><td><code>routines.json</code>, <code>skills/&lt;name&gt;/SKILL.md</code></td><td>Scheduled jobs; saved procedures in the standard skill format</td></tr>
+      <tr><td><code>skills/&lt;name&gt;/replay.json</code>, <code>shots/</code>, <code>source/</code></td><td>For recorded skills: what replay runs, the step screenshots, and the original recording</td></tr>
+      <tr><td><code>teach/</code>, <code>shell/</code></td><td>Recordings in progress or kept for a day; the terminal hook, if turned on</td></tr>
+      <tr><td><code>wakeword/</code>, <code>traces/</code></td><td>The wake-word models; full model traces (kept 14 days)</td></tr>
+      <tr><td><code>logs/</code>, <code>cc-workspace/</code></td><td>App and brain logs; the working folder for Claude Code runs</td></tr>
+      <tr><td>Keychain</td><td><code>jarvis-&lt;provider&gt;-api-key</code>, <code>jarvis-connector-&lt;id&gt;</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>All paths are under <code>~/Library/Application Support/Jarvis</code>.</p>
+</section>
+
+<section id="voice">
+  <h2><span class="num">13</span>Voice</h2>
+  <div class="figure">
+<pre class="mermaid">
+flowchart LR
+  mic["Microphone"] --> eng["AVAudioEngine with voice processing: echo cancellation and ducking"]
+  eng --> stt["SpeechAnalyzer, on-device"]
+  eng --> ww["Wake-word process: openWakeWord 'hey jarvis'"]
+  ww -->|"fires"| open["Panel opens, Jarvis stops talking, other audio is turned down"]
+  stt --> end_["Endpoint: a pause or the first sentence break"]
+  open --> end_
+  end_ --> sub["task.run with voice flag"]
+  sub --> brain["Brain adds voice-mode instructions: short spoken reply"]
+  brain --> tts["Text-to-speech through the same engine"]
+  tts --> follow["Listens briefly for a follow-up"]
+</pre>
+  </div>
+  <ul>
+    <li><strong>Tap ⌥Space</strong> to listen, or <strong>hold</strong> it and talk as long as you like. Everything said while holding becomes one request.</li>
+    <li><strong>"Hey Jarvis"</strong> is detected by a separate process running openWakeWord's model with onnxruntime on the same audio. It listens for the sound of the phrase rather than a transcript, so it still works over videos and music where the recognizer mishears the name. Only the words after the phrase form the command.</li>
+    <li><strong>Ducking:</strong> while you hold ⌥Space or right after the wake word, other apps' audio is turned down, and restored once the command is captured.</li>
+    <li><strong>Who it listens to:</strong> echo cancellation stays on, so Jarvis doesn't hear itself. While another app plays audio or a task is running, speech counts only after the wake word or while ⌥Space is held; "stop" always works.</li>
+    <li><strong>While watching</strong> (<a href="#teach">chapter 10</a>), voice stays in wake-word standby, so "Hey Jarvis, mark this" and "stop watching" work hands-free and nothing else you say becomes a command.</li>
+    <li><strong>Calls:</strong> when another app starts using the mic (Teams, Zoom), Jarvis pauses and releases the mic completely, then resumes once it has been free for 8 seconds.</li>
+  </ul>
+  <div class="note warn"><p>The pre-trained "hey jarvis" model is licensed for non-commercial use only. A product would need its own trained model.</p></div>
+</section>
+
+<section id="background">
+  <h2><span class="num">14</span>Background work</h2>
+  <ul>
+    <li><strong>Parallel conversations:</strong> start a new one with ⌘N while a task runs. The old one moves to the tray and notifies you when it finishes.</li>
+    <li><strong>The screen lease</strong> (20 seconds, renewed while in use) means only one task drives the mouse and keyboard at a time. Page control, shell and connectors don't need it, so they run in parallel.</li>
+    <li>Routines run only while Jarvis is open, which is why "Open Jarvis at login" matters.</li>
+  </ul>
+
+  <h3>How a routine runs</h3>
+  <ol class="steps">
+    <li><div>Every 20 seconds the brain looks for routines whose next run time has passed (daily, repeating within a time window, or once), unless routines are paused or today's spending limit is reached.</div></li>
+    <li><div>Each run is a normal task in its own conversation (<code>routine-&lt;id&gt;-&lt;task&gt;</code>), started fresh with the routine's instruction. It's unattended: no screen control unless you allowed it, and anything that needs approval waits for you.</div></li>
+    <li><div>An ordinary routine (like a morning brief) shows up in the tray as ⏰ and notifies you when it's done.</div></li>
+    <li><div>A watcher ("only notify me when there's something new") runs silently. Its first check reports what it found, which becomes the starting point, and you get a 👁 notification. After that, each check compares with the last thing it reported: unchanged means the model replies <code>NOTHING_NEW</code> and you see nothing; changed means a notification and a tray item, and the new report becomes the starting point.</div></li>
+    <li><div>Settings → Routines shows the next run, the last outcome, what later checks compare against, and the last ten runs with their provider-reported cost. <em>Steps</em> opens a run in History. Silent "nothing new" runs are kept out of the History list so a five-minute watcher doesn't flood it.</div></li>
+  </ol>
+  <div class="note"><p>Each check is a full model run, so a watcher every 5 minutes is about 288 runs a day. Use 15 to 30 minutes unless you need faster, and pick a method that works without your attention: page control in a background browser tab, a connector, or a shell command. New Outlook ignores AppleScript, so read Outlook on the web instead.</p></div>
+</section>
+
+<section id="connectors">
+  <h2><span class="num">15</span>Connectors (MCP)</h2>
+  <p>Jarvis is itself an MCP client. Claude's account connectors don't load in headless Claude Code, and a hub inside Jarvis works with every provider.</p>
+  <ul>
+    <li><strong>Transports:</strong> local command (stdio), streamable HTTP, or SSE. Each connection runs as its own background task, and one that drops reconnects once automatically.</li>
+    <li><strong>Sign-in:</strong> OAuth opens the service's own page in your browser and returns to a local callback on <code>localhost:38729</code>. Token-based services store the token in the Keychain.</li>
+    <li><strong>Small connectors</strong> (a database connector with a handful of tools, say) expose their tools directly. Large ones (Jira has about 50 tools) go behind a single <code>connector</code> tool that looks up details on demand, so they don't add about 15k tokens to every call.</li>
+    <li>Sources: a curated list, the public MCP Registry, your Claude Code config, or a custom URL or command.</li>
+  </ul>
+</section>
+
+<section id="usage">
+  <h2><span class="num">16</span>Usage numbers</h2>
+  <p>Everything shown comes from the provider, unchanged.</p>
+  <ul>
+    <li><strong>Claude Code:</strong> the final <code>result</code> event reports input, cache write, cache read and output tokens, the number of model turns, web searches and the cost. The rate-limit event reports your plan's 5-hour and weekly use.</li>
+    <li><strong>API providers</strong> report usage per call, so for a multi-step command Jarvis only adds those per-call numbers together. The Anthropic API reports no cost, so none is shown.</li>
+    <li>Cache reads cost a tenth of normal input, so a large "cache read" number is the cheap part. New content (cache writes) and output are what cost the most.</li>
+  </ul>
+</section>
+
+<section id="codemap">
+  <h2><span class="num">17</span>Code map</h2>
+  <p>About 8,500 lines of Swift and 11,700 of Python and JavaScript.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>File</th><th>Role</th></tr></thead>
+    <tbody>
+      <tr><td><code>app/…/main.swift</code></td><td>App start: single instance, Hands server, menu bar item, ⌥Space hotkey, ⎋⎋ cancel</td></tr>
+      <tr><td><code>Core/BrainProcess.swift</code></td><td>Starts the brain, sends requests, routes its events and approval requests</td></tr>
+      <tr><td><code>Core/HandsServer.swift</code>, <code>Hands/HandsRoutes.swift</code></td><td>The socket server, the token check, and the 69 methods</td></tr>
+      <tr><td><code>Hands/Watcher.swift</code>, <code>Hands/Locator.swift</code></td><td>The teach-mode recorder; finding a recorded control again, and reading a form</td></tr>
+      <tr><td><code>Hands/AX.swift</code>, <code>Input.swift</code>, <code>Screen.swift</code>, <code>Apps.swift</code>, <code>Script.swift</code>, <code>Context.swift</code></td><td>Accessibility, mouse and keyboard, screenshots and OCR, apps, osascript, context capture</td></tr>
+      <tr><td><code>UI/AppState.swift</code></td><td>Conversations, tray, timeline events, submit and cancel</td></tr>
+      <tr><td><code>UI/CommandView.swift</code>, <code>PanelController.swift</code>, <code>Overlay.swift</code></td><td>The panel, its window behavior, the driving border</td></tr>
+      <tr><td><code>UI/SettingsWindow.swift</code>, <code>ConnectorsView.swift</code>, <code>AutomationViews.swift</code>, <code>HistoryWindow.swift</code>, <code>MemoryView.swift</code></td><td>Settings (model, connectors, skills, routines, voice, general), History and the Memory tab</td></tr>
+      <tr><td><code>Voice/VoiceEngine.swift</code>, <code>VoiceController.swift</code>, <code>WakeWord.swift</code>, <code>MicUsage.swift</code></td><td>Audio, speech recognition, speaking, the wake-word process, ducking, call detection</td></tr>
+      <tr><td><code>brain/jarvis/server.py</code></td><td>RPC entry point, provider switching, connectors, routine scheduler</td></tr>
+      <tr><td><code>agent.py</code></td><td>Tasks, recap, <code>execute_one</code>, screen lease, Anthropic API loop</td></tr>
+      <tr><td><code>backends/claude_code.py</code>, <code>mcp_proxy.py</code></td><td>Claude Code login mode and its tool bridge</td></tr>
+      <tr><td><code>backends/openai_compat.py</code>, <code>providers.py</code></td><td>Other providers and the provider list</td></tr>
+      <tr><td><code>tools/browser.py</code>, <code>tools/page.js</code></td><td>Page control in Chrome</td></tr>
+      <tr><td><code>tools/computer.py</code>, <code>ui_tool.py</code>, <code>mac.py</code>, <code>shell.py</code>, <code>files.py</code></td><td>Screen, Accessibility, apps and AppleScript, shell, files</td></tr>
+      <tr><td><code>policy.py</code>, <code>security.py</code>, <code>sandbox.py</code></td><td>Risk tiers, secret shield, shell sandbox</td></tr>
+      <tr><td><code>prompts.py</code>, <code>memory.py</code></td><td>Instructions, storage and the journal chain</td></tr>
+      <tr><td><code>connectors.py</code>, <code>skills.py</code>, <code>routines.py</code>, <code>learner.py</code></td><td>MCP hub, skills (run, test, learn), routines, memory learning</td></tr>
+      <tr><td><code>teach.py</code>, <code>procedure.py</code>, <code>replay.py</code>, <code>terminal.py</code>, <code>wakeword.py</code></td><td>Watch and replay; the wake word</td></tr>
+      <tr><td><code>brain/tests/</code>, <code>evals/</code></td><td>243 unit tests, including real-sandbox attack tests and watch-and-replay tests; the earlier live task suite</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="gaps">
+  <h2><span class="num">18</span>Known gaps</h2>
+  <ul>
+    <li>The Anthropic API path hasn't been tested live yet.</li>
+    <li>Claude Code login is for personal use under Anthropic's terms.</li>
+    <li>Page control needs Chrome's Apple Events setting; Safari isn't supported yet.</li>
+    <li>Jarvis runs from your development folder; it isn't packaged, signed or notarized for other Macs.</li>
+    <li>Evals for the recent features haven't been written yet; the earlier task suite in <code>evals/</code> still works.</li>
+    <li>Watchers call the model on every check, even when nothing changed.</li>
+    <li>New Outlook can't be read through AppleScript, and with its window closed not through Accessibility either.</li>
+    <li>Watch and replay: terminal recording covers zsh only, and values in a command's output can't be read yet. Drag-and-drop isn't recorded. Apps that draw their own interface (a Figma canvas, games, remote desktops) fall back to clicking by position, so expect more hand-offs there.</li>
+  </ul>
+  <footer class="end">Written from the Jarvis source and the running app as of 10 October 2026.</footer>
+</section>
+</main>
+</div>
+
+
+<style>.mermaid-diagram{margin-block:4px}.mermaid-diagram svg{display:block;margin:0 auto;max-width:100%;height:auto}</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+<script>(function(){
+var CFG={"palettes":{"light":{"surface":"#f4efe4","text":"#42392e","line":"#8a7f6d","border":"#7a6c52","bg":"#fffdf8"},"dark":{"surface":"#262b34","text":"#f2f3f5","line":"#a8adb8","border":"#9aa4b8","bg":"#1f232b"}}};
+if(typeof mermaid==='undefined')return;
+var pres=Array.prototype.slice.call(document.querySelectorAll('pre.mermaid')).filter(function(p){if(p.hasAttribute('data-claude-mermaid-claimed'))return false;p.setAttribute('data-claude-mermaid-claimed','1');return true;});
+if(!pres.length)return;
+var mq=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
+var root=document.documentElement;
+var items=pres.map(function(pre){
+var mount=document.createElement('div');mount.className='mermaid-diagram';
+return {pre:pre,mount:mount,src:pre.textContent||''};
+});
+var seq=0;
+var renderGen=0;
+var lastKey='';
+function pageBg(fallback){
+var els=[document.body,document.documentElement];
+for(var i=0;i<els.length;i++){
+var c=els[i]&&getComputedStyle(els[i]).backgroundColor;
+if(c&&c!=='transparent'&&c!=='rgba(0, 0, 0, 0)')return c;
+}
+return fallback;
+}
+function render(){
+var theme=root.getAttribute('data-theme');
+var dark=theme==='dark'||(!!(mq&&mq.matches)&&theme!=='light');
+var pal=dark?CFG.palettes.dark:CFG.palettes.light;
+var bg=pageBg(pal.bg);
+var key=(dark?'d':'l')+'|'+bg;
+if(key===lastKey)return;
+lastKey=key;
+var gen=++renderGen;
+var font=getComputedStyle(document.body).fontFamily||'sans-serif';
+var nat={useMaxWidth:false};
+mermaid.initialize({
+startOnLoad:false,securityLevel:'strict',theme:'base',
+flowchart:nat,sequence:nat,er:nat,state:nat,class:nat,pie:nat,
+gantt:nat,journey:nat,timeline:nat,gitGraph:nat,mindmap:nat,xyChart:nat,
+quadrantChart:nat,sankey:nat,c4:nat,requirement:nat,block:nat,
+packet:nat,kanban:nat,architecture:nat,radar:nat,
+themeVariables:{background:bg,mainBkg:pal.surface,primaryColor:pal.surface,
+primaryTextColor:pal.text,lineColor:pal.line,primaryBorderColor:pal.border,
+nodeBorder:pal.border,clusterBorder:pal.border,edgeLabelBackground:bg,
+clusterBkg:'rgba(127,127,127,0.07)',titleColor:pal.text,
+darkMode:dark,rowOdd:bg,rowEven:'rgba(127,127,127,0.07)',
+attributeBackgroundColorOdd:bg,attributeBackgroundColorEven:'rgba(127,127,127,0.07)',
+fontSize:'16px',fontFamily:font},
+themeCSS:'.node rect, .node circle, .node polygon, .node path, .cluster rect { stroke-width: 2px; }'
+});
+items.forEach(function(it){
+var id='claude-mermaid-'+seq++;
+mermaid.render(id,it.src).then(function(r){
+if(gen!==renderGen)return;
+var prev=it.pre.previousElementSibling;
+if(prev&&prev.className==='mermaid-diagram'&&prev!==it.mount)return;
+it.mount.innerHTML=r.svg;
+if(!it.mount.parentNode)it.pre.parentNode.insertBefore(it.mount,it.pre);
+it.pre.style.display='none';
+},function(){
+var scratch=document.getElementById(id);
+if(scratch)scratch.parentNode.removeChild(scratch);
+scratch=document.getElementById('d'+id);
+if(scratch)scratch.parentNode.removeChild(scratch);
+if(gen!==renderGen)return;
+if(it.mount.parentNode)it.mount.parentNode.removeChild(it.mount);
+it.pre.style.display='';
+});
+});
+}
+render();
+if(mq&&mq.addEventListener)mq.addEventListener('change',render);
+if(typeof MutationObserver!=='undefined')new MutationObserver(render).observe(root,{attributes:true,attributeFilter:['data-theme']});
+})();</script>
+
+</body>
+</html>

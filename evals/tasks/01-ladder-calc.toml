@@ -1,0 +1,26 @@
+[[task]]
+id = "calc-vision"
+tags = ["ladder", "gui"]
+ladder = "vision"
+prompt = "Open Calculator and compute 128 × 47 by pressing the calculator's buttons. Tell me the result shown."
+setup = "osascript -e 'quit app \"Calculator\"'; sleep 1"
+answer_contains = ["6016|6,016"]
+teardown = "osascript -e 'quit app \"Calculator\"'"
+
+[[task]]
+id = "calc-ax"
+tags = ["ladder", "gui"]
+ladder = "ax"
+prompt = "Open Calculator and compute 128 × 47 by pressing the calculator's buttons. Tell me the result shown."
+setup = "osascript -e 'quit app \"Calculator\"'; sleep 1"
+answer_contains = ["6016|6,016"]
+teardown = "osascript -e 'quit app \"Calculator\"'"
+
+[[task]]
+id = "calc-script"
+tags = ["ladder", "gui"]
+ladder = "script"
+prompt = "Open Calculator and compute 128 × 47 by pressing the calculator's buttons. Tell me the result shown."
+setup = "osascript -e 'quit app \"Calculator\"'; sleep 1"
+answer_contains = ["6016|6,016"]
+teardown = "osascript -e 'quit app \"Calculator\"'"
