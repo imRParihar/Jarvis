@@ -23,28 +23,43 @@ final class VoiceController: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "voiceAlwaysWake") }
     }
 
+    var name: String {
+        get {
+            let n = (UserDefaults.standard.string(forKey: "voiceName") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return n.isEmpty ? "Jarvis" : n
+        }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "voiceName") }
+    }
+
     private var standbyUntil: Date?
     private(set) var holding = false
     private static let holdHint = "Listening — release ⌥Space to send"
     private var addressed = false
 
-    private var utteranceOpen: Bool { isOpen(fresh: false) }
+    private var invited: Bool { AppState.shared.approval != nil || AppState.shared.question != nil }
 
-    private func isOpen(fresh: Bool) -> Bool {
+    private var utteranceOpen: Bool { isOpen(fresh: false, you: VoiceID.shared.enrolled ? true : nil) }
+
+    private func isOpen(fresh: Bool, you: Bool?) -> Bool {
         if addressed { return true }
         let st = AppState.shared
-        if st.running && st.approval == nil && st.question == nil { return false }
+        if st.running && !invited { return false }
+        if you == true || (you == nil && invited && VoiceID.shared.enrolled) { return true }
         return !otherAudioPlaying(fresh: fresh)
     }
 
-    private func ignoredHint(_ heard: String) -> String {
+    private func ignoredHint(_ heard: String, notYou: Bool = false) -> String {
         let clip = heard.count > 40 ? String(heard.prefix(40)) + "…" : heard
-        if otherAudioPlaying() { return "Ignored “\(clip)” — other audio is playing, so start with “\(wakePhrase)”" }
-        return "Ignored “\(clip)” while working — say “stop”, or “\(wakePhrase), …” to add a request"
+        if notYou { return "Ignored “\(clip)” — it didn't sound like your voice" }
+        if otherAudioPlaying() { return "Ignored “\(clip)” — other audio is playing, so start with “\(name)”" }
+        return "Ignored “\(clip)” while working — say “stop”, or “\(name), …” to add a request"
     }
 
-    private var wakePhrase: String { WakeWord.shared.ready ? "Hey Jarvis" : "Jarvis" }
-    private var wakeCut: Double?
+    private var utteranceFrom: Double?
+    private var utteranceTo: Double = 0
+    private var nameAt: Double?
+    private var checkingWake = false
+    private var checkingBarge = false
     private var duckDeadline: Date?
     private var lastChime = Date.distantPast
 
@@ -59,53 +74,124 @@ final class VoiceController: ObservableObject {
         duckDeadline = on ? Date().addingTimeInterval(12) : nil
     }
 
-    private func wakeDetected(at time: Double, score: Double) {
-        rawEvents.append(String(format: "W [%.2f] score=%.2f state=%@", time, score, "\(state)"))
-        guard isActive, !holding, !pausedForCall else { return }
-        if case .starting = state { return }
-        if state == .speaking { engine.stopSpeaking() }
+    struct Enrollment: Equatable {
+        var step = 0
+        var spans: [[Double]] = []
+        var status = "Read the sentence below aloud, at your normal pace."
+        var finished = false
+        var failed = false
+        var resumeIdle = false
+    }
+
+    static let enrollLines = [
+        "Open my calendar and show me what is planned for tomorrow morning.",
+        "Find the latest report in my downloads folder and summarize it for me.",
+        "Turn the volume down a little and pause the video I am watching.",
+        "Check my messages and tell me if anything needs a reply today.",
+        "Remind me to call the office at four o'clock this afternoon.",
+    ]
+
+    @Published var enrollment: Enrollment?
+
+    func beginEnrollment() {
+        guard autoOn else {
+            hint = "Turn on voice first"
+            return
+        }
+        enrollment = Enrollment(resumeIdle: !isActive || state == .standby)
+        VoiceID.shared.prepare()
+        if state == .standby {
+            beginListening(chime: true)
+        } else if !isActive {
+            start()
+        } else {
+            resetUtterance()
+        }
+        followUpDeadline = nil
+    }
+
+    func endEnrollment() {
+        guard let e = enrollment else { return }
+        enrollment = nil
+        resetUtterance()
+        if e.resumeIdle && !PanelController.shared.isVisible && !AppState.shared.running { settle() }
+    }
+
+    private func enrollHeard(_ text: String, from: Double, to: Double) {
+        guard var e = enrollment, !e.finished, e.step < Self.enrollLines.count else { return }
+        let want = Set(normalize(Self.enrollLines[e.step]).split(separator: " ").map(String.init))
+        let got = Set(normalize(text).split(separator: " ").map(String.init))
+        let overlap = want.isEmpty ? 0 : Double(want.intersection(got).count) / Double(want.count)
+        guard overlap >= 0.5, to - from >= 1.5 else {
+            e.status = "I didn't quite catch that — please read it again."
+            enrollment = e
+            return
+        }
+        e.spans.append([max(0, from - 0.2), to + 0.2])
+        e.step += 1
+        if e.step < Self.enrollLines.count {
+            e.status = "Got it. Next sentence:"
+            enrollment = e
+            return
+        }
+        e.status = "Learning your voice…"
+        enrollment = e
+        VoiceID.shared.enroll(spans: e.spans.map { ($0[0], $0[1]) }) { [weak self] r in
+            guard let self, var e = self.enrollment else { return }
+            if r?.bool("ok") == true {
+                e.finished = true
+                e.status = "Done — from now on, while other audio plays, Jarvis listens only to your voice."
+            } else {
+                e.failed = true
+                e.status = "That didn't work: \(r?.str("error") ?? "the voice model isn't ready yet — try again in a minute")."
+            }
+            self.enrollment = e
+        }
+    }
+
+    private func requestWake() {
+        guard !checkingWake else { return }
+        guard let from = nameAt ?? utteranceFrom, VoiceID.shared.enrolled else {
+            wakeFromName()
+            return
+        }
+        checkingWake = true
+        VoiceID.shared.verify(from: from, to: utteranceTo) { [weak self] you, r in
+            guard let self else { return }
+            self.checkingWake = false
+            self.note("wake", r)
+            guard self.state == .standby else { return }
+            if you == false {
+                self.hint = self.ignoredHint(self.current, notYou: true)
+                self.finalized = ""
+                self.volatile = ""
+                self.utteranceStart = self.utteranceTo
+                self.utteranceFrom = nil
+                self.nameAt = nil
+                self.utteranceBegan = nil
+                return
+            }
+            self.wakeFromName()
+        }
+    }
+
+    private func wakeFromName() {
         if !PanelController.shared.isVisible { PanelController.shared.show(focus: false, captureContext: true) }
-        if state == .standby || state == .speaking { state = AppState.shared.running ? .working : .listening }
-        finalizingSince = nil
-        finalArrived = false
-        finalized = ""
-        volatile = ""
-        utteranceBegan = nil
-        lastResult = .distantPast
-        wakeCut = time - 0.3
-        addressed = true
-        suppressUntil = .distantPast
-        followUpDeadline = state == .listening ? Date().addingTimeInterval(8) : nil
+        state = AppState.shared.running ? .working : .listening
         hint = "Listening…"
-        setPartial("")
         chime()
         duck(true)
-        if dryRun { dryHeard.append("[wake word]") }
+        followUpDeadline = nil
+        if dryRun { dryHeard.append("[woke]") }
+        setPartial(stripName(current))
     }
 
-    private static let wakeEcho: Set<String> = wakeWords.union(["hey", "hay", "hi", "jar", "vis", "is"])
-
-    static func dropWakeEcho(_ text: String) -> String {
-        func norm(_ w: String) -> String { w.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted) }
-        var words = text.split(separator: " ").map(String.init)
-        if let k = words.prefix(5).lastIndex(where: { wakeWords.contains(norm($0)) || ["hey", "hay", "jar"].contains(norm($0)) }) {
-            words.removeFirst(k + 1)
-        }
-        while let f = words.first, wakeEcho.contains(norm(f)) {
-            words.removeFirst()
-        }
-        return cleanSegment(words.joined(separator: " "))
+    private func note(_ what: String, _ r: JSONObject?) {
+        guard let r else { return }
+        rawEvents.append("V \(what) score=\(r["score"] ?? "-") voiced=\(r["voiced"] ?? "-") match=\(r["match"] ?? "-")")
+        if rawEvents.count > 40 { rawEvents.removeFirst(rawEvents.count - 40) }
     }
 
-    static func text(after cut: Double, _ words: [TimedWord]) -> String {
-        var out = ""
-        var keep = false
-        for w in words {
-            if let s = w.start { keep = s >= cut }
-            if keep { out += w.text }
-        }
-        return out
-    }
     private var followPlayback = false
     private var playingCheckedAt = Date.distantPast
     private var playing = false
@@ -179,7 +265,6 @@ final class VoiceController: ObservableObject {
         engine.onTranscript = { [weak self] text, final, start, end, words in
             self?.handle(text: text, final: final, start: start, end: end, words: words)
         }
-        WakeWord.shared.onWake = { [weak self] time, score in self?.wakeDetected(at: time, score: score) }
         engine.onLevel = { [weak self] db in
             DispatchQueue.main.async { self?.updateLevel(db) }
         }
@@ -218,7 +303,7 @@ final class VoiceController: ObservableObject {
         }
         state = .starting
         hint = ""
-        WakeWord.shared.start()
+        VoiceID.shared.start()
         Task { @MainActor in
             do {
                 try await engine.prepare(vocabulary: vocabulary())
@@ -247,7 +332,6 @@ final class VoiceController: ObservableObject {
         standbyUntil = nil
         followPlayback = false
         addressed = false
-        wakeCut = nil
         duck(false)
         queued.removeAll()
         if AppState.shared.input.isEmpty == false && writingPartial { AppState.shared.input = "" }
@@ -259,7 +343,7 @@ final class VoiceController: ObservableObject {
 
     private func vocabulary() -> [String] {
         let apps = Apps.installed().map { $0.name }
-        return ["Jarvis", "Finder", "Safari", "Chrome", "Spotify", "Slack", "TextEdit", "Calculator", "Notes", "Downloads", "Desktop"] + apps
+        return [name, "Finder", "Downloads", "Desktop", "Documents"] + apps
     }
 
     private var callWatch: Timer?
@@ -323,6 +407,9 @@ final class VoiceController: ObservableObject {
         finalized = ""
         volatile = ""
         utteranceBegan = nil
+        utteranceFrom = nil
+        utteranceTo = utteranceStart
+        nameAt = nil
         lastResult = .distantPast
         setPartial("")
     }
@@ -362,6 +449,7 @@ final class VoiceController: ObservableObject {
     }
 
     private func setPartial(_ s: String) {
+        if enrollment != nil { return }
         let st = AppState.shared
         guard !st.running || state == .working else { return }
         if state == .working || state == .speaking { return }
@@ -390,11 +478,6 @@ final class VoiceController: ObservableObject {
         guard isActive else { return }
         if end <= utteranceStart + 0.05 { return }
         if Date() < suppressUntil { return }
-        var text = text
-        if let cut = wakeCut {
-            if end <= cut { return }
-            if start < cut && !words.isEmpty { text = Self.text(after: cut, words) }
-        }
         let t = Self.cleanSegment(text)
         if final {
             if !t.isEmpty { finalized = finalized.isEmpty ? t : finalized + " " + t }
@@ -405,30 +488,39 @@ final class VoiceController: ObservableObject {
             volatile = t
         }
         guard !current.isEmpty else { return }
-        if state == .standby {
+        if utteranceFrom == nil { utteranceFrom = max(start, utteranceStart) }
+        utteranceTo = max(utteranceTo, end)
+        if nameAt == nil, let w = words.first(where: { $0.start != nil && NameMatch.isName($0.text, name: name) }), let at = w.start {
+            nameAt = max(at - 0.1, utteranceFrom ?? at)
+        }
+        if enrollment != nil || state == .standby {
             lastResult = Date()
             if utteranceBegan == nil { utteranceBegan = Date() }
-            guard Self.wakeCommand(current) != nil else { return }
-            if !PanelController.shared.isVisible { PanelController.shared.show(focus: false, captureContext: true) }
-            state = .listening
-            hint = "Listening…"
-            NSSound(named: "Tink")?.play()
-            followUpDeadline = nil
-            if dryRun { dryHeard.append("[woke]") }
-            setPartial(Self.stripWake(current))
+            if enrollment == nil, nameCommand(current) != nil { requestWake() }
             return
         }
-        if !utteranceOpen && Self.wakeCommand(current) == nil {
+        if !utteranceOpen && nameCommand(current) == nil {
             if final {
                 let heard = Self.cleanSegment(current)
+                let from = utteranceFrom ?? start
                 finalized = ""
                 volatile = ""
                 utteranceStart = end
+                utteranceFrom = nil
                 if state != .speaking && !heard.isEmpty {
                     let st = AppState.shared
                     if st.running && isExactly(heard, Self.cancelPhrases) {
-                        st.cancel(reason: "Stopped — you said “\(heard)”")
-                        hint = "Stopping…"
+                        VoiceID.shared.verify(from: from, to: end) { [weak self] you, r in
+                            guard let self else { return }
+                            self.note("stop", r)
+                            guard you != false else {
+                                self.hint = self.ignoredHint(heard, notYou: true)
+                                return
+                            }
+                            guard st.running else { return }
+                            st.cancel(reason: "Stopped — you said “\(heard)”")
+                            self.hint = "Stopping…"
+                        }
                     } else if !holding {
                         hint = ignoredHint(heard)
                     }
@@ -447,25 +539,49 @@ final class VoiceController: ObservableObject {
                 utteranceStart = end
                 finalized = ""
                 volatile = ""
+                utteranceFrom = nil
                 return
             }
-            if current.split(separator: " ").count >= 2 {
-                engine.stopSpeaking()
-                state = AppState.shared.running ? .working : .listening
-                hint = "Listening…"
-            } else {
+            guard current.split(separator: " ").count >= 2 else { return }
+            if VoiceID.shared.enrolled, let from = utteranceFrom {
+                guard !checkingBarge else { return }
+                checkingBarge = true
+                VoiceID.shared.verify(from: from, to: utteranceTo) { [weak self] you, r in
+                    guard let self else { return }
+                    self.checkingBarge = false
+                    self.note("interrupt", r)
+                    guard self.state == .speaking else { return }
+                    if you == false {
+                        self.finalized = ""
+                        self.volatile = ""
+                        self.utteranceStart = self.utteranceTo
+                        self.utteranceFrom = nil
+                        return
+                    }
+                    self.bargeIn()
+                }
                 return
             }
+            bargeIn()
         }
         lastResult = Date()
         if utteranceBegan == nil { utteranceBegan = Date() }
         followUpDeadline = nil
         if state == .listening && !holding { hint = "Listening…" }
-        setPartial(wakeCut != nil ? Self.dropWakeEcho(Self.stripWake(current)) : Self.stripWake(current))
-        if final, wakeCut != nil, !holding, finalizingSince == nil, !Self.dropWakeEcho(Self.stripWake(current)).isEmpty, otherAudioPlaying() {
+        setPartial(stripName(current))
+        if final, !holding, finalizingSince == nil, otherAudioPlaying(), !stripName(current).isEmpty {
             finalizingSince = Date()
             finalArrived = true
         }
+    }
+
+    private func bargeIn() {
+        engine.stopSpeaking()
+        state = AppState.shared.running ? .working : .listening
+        hint = "Listening…"
+        lastResult = Date()
+        if utteranceBegan == nil { utteranceBegan = Date() }
+        setPartial(stripName(current))
     }
 
     private func isEcho(_ heard: String) -> Bool {
@@ -483,7 +599,7 @@ final class VoiceController: ObservableObject {
     private func tick() {
         guard state == .listening || state == .working || state == .standby else { return }
         let now = Date()
-        if state == .standby, standbyUntil == nil, !alwaysWake, !Watcher.shared.active, current.isEmpty {
+        if state == .standby, standbyUntil == nil, !alwaysWake, !Watcher.shared.active, enrollment == nil, current.isEmpty {
             goIdle()
             return
         }
@@ -500,7 +616,7 @@ final class VoiceController: ObservableObject {
         }
         if holding { return }
         if let d = duckDeadline, now > d, current.isEmpty { duck(false) }
-        if let deadline = followUpDeadline, now > deadline, current.isEmpty, state == .listening {
+        if let deadline = followUpDeadline, now > deadline, current.isEmpty, state == .listening, enrollment == nil {
             settle()
             return
         }
@@ -517,12 +633,30 @@ final class VoiceController: ObservableObject {
 
     private func finishUtterance() {
         let heard = finalized.isEmpty ? volatile : finalized
+        let from = nameAt ?? utteranceFrom
+        let began = utteranceFrom
+        let to = utteranceTo
+        let asleep = state == .standby
         finalizingSince = nil
         finalArrived = false
         resetUtterance()
         utteranceStart = engine.audioTime
         let text = Self.cleanSegment(heard)
-        if !text.isEmpty { complete(text) }
+        guard !text.isEmpty else { return }
+        if enrollment != nil {
+            if let began { enrollHeard(text, from: began, to: max(to, began)) }
+            return
+        }
+        if asleep { return }
+        guard !addressed, let from, VoiceID.shared.enrolled else {
+            complete(text, you: nil)
+            return
+        }
+        VoiceID.shared.verify(from: from, to: max(to, from)) { [weak self] you, r in
+            guard let self else { return }
+            self.note("said", r)
+            self.complete(text, you: you)
+        }
     }
 
     private func goIdle() {
@@ -530,7 +664,6 @@ final class VoiceController: ObservableObject {
         followUpDeadline = nil
         followPlayback = false
         addressed = false
-        wakeCut = nil
         duck(false)
         engine.releaseAudio()
         callWatch?.invalidate()
@@ -542,35 +675,14 @@ final class VoiceController: ObservableObject {
         NSSound(named: "Bottle")?.play()
     }
 
-    private static let wakeWords: Set<String> = ["jarvis", "jervis", "jarvas", "jarves", "jarviss", "javis", "jarvie", "jarvys", "garvis",
-                                                 "jaris", "jarviz"]
-    private static let wakeTails: Set<String> = ["is", "vis", "viz", "wis"]
-    private static let fillers: Set<String> = ["hey", "ok", "okay", "hi", "yo", "please", "jarvis", "jervis", "jarvas", "jarves", "javis",
-                                               "jaris"]
+    private static let fillers: Set<String> = ["hey", "ok", "okay", "hi", "yo", "please"]
 
-    static func wakeCommand(_ text: String) -> String? {
-        let words = text.split(separator: " ").map(String.init)
-        let norm = words.map { $0.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted) }
-        var hit: (Int, Int)?
-        for (k, w) in norm.enumerated() {
-            if wakeWords.contains(w) {
-                hit = (k, k)
-                break
-            }
-            if w == "jar", k + 1 < norm.count, wakeTails.contains(norm[k + 1]) {
-                hit = (k, k + 1)
-                break
-            }
-        }
-        guard let (i, j) = hit else { return nil }
-        var after = Array(words[(j + 1)...])
-        while let f = after.first, [",", ".", "!", "?"].contains(f) || f.trimmingCharacters(in: .punctuationCharacters).isEmpty { after.removeFirst() }
-        var cmd = after.joined(separator: " ")
-        if cmd.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)).isEmpty, i > 0 {
-            let before = words[..<i].filter { !["hey", "ok", "okay", "hi"].contains($0.lowercased().trimmingCharacters(in: .punctuationCharacters)) }
-            if before.count >= 2 { cmd = before.joined(separator: " ") }
-        }
-        return cleanSegment(cmd)
+    func nameCommand(_ text: String) -> String? {
+        NameMatch.command(text, name: name)
+    }
+
+    func stripName(_ text: String) -> String {
+        nameCommand(text) ?? text
     }
 
     func debugAudio() -> JSONObject {
@@ -580,17 +692,12 @@ final class VoiceController: ObservableObject {
     }
 
     func debugParse(_ text: String) -> JSONObject {
-        ["wake_command": Self.wakeCommand(text) ?? NSNull(), "dismiss": isExactly(text, Self.dismissPhrases),
-         "cancel": isExactly(text, Self.cancelPhrases), "core": core(text), "media": Self.startsMedia(text), "after_wake": Self.dropWakeEcho(Self.stripWake(text))]
-    }
-
-    static func stripWake(_ text: String) -> String {
-        guard let cmd = wakeCommand(text) else { return text }
-        return cmd
+        ["name_command": nameCommand(text) ?? NSNull(), "dismiss": isExactly(text, Self.dismissPhrases),
+         "cancel": isExactly(text, Self.cancelPhrases), "core": core(text), "voice_id": VoiceID.shared.enrolled]
     }
 
     private func core(_ text: String) -> String {
-        normalize(text).split(separator: " ").map(String.init).filter { !Self.fillers.contains($0) }.joined(separator: " ")
+        normalize(text).split(separator: " ").map(String.init).filter { !Self.fillers.contains($0) && !NameMatch.isName($0, name: name) }.joined(separator: " ")
     }
 
     private func isExactly(_ text: String, _ phrases: Set<String>) -> Bool {
@@ -619,19 +726,21 @@ final class VoiceController: ObservableObject {
                                      "please do", "go for it", "affirmative", "sounds good", "proceed"]
     private static let noPhrases = ["no", "nope", "don t", "do not", "deny", "denied", "cancel", "stop", "never mind", "negative", "not now"]
 
-    private func complete(_ text: String) {
+    private func complete(_ text: String, you: Bool?) {
         let st = AppState.shared
-        let fromWake = wakeCut != nil
-        if fromWake && Self.dropWakeEcho(Self.stripWake(text)).isEmpty { return }
-        wakeCut = nil
         duck(false)
         let letters = text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
         guard letters >= 2 else { return }
         if state == .standby { return }
-        let hadWake = Self.wakeCommand(text) != nil
-        let open = hadWake || isOpen(fresh: true)
+        if you == false && !addressed {
+            if dryRun { dryHeard.append("[not you: \(text)]") }
+            hint = ignoredHint(text, notYou: true)
+            return
+        }
+        let hadName = nameCommand(text) != nil
+        let open = hadName || isOpen(fresh: true, you: you)
         addressed = false
-        let text = fromWake ? Self.dropWakeEcho(Self.stripWake(text)) : Self.stripWake(text)
+        let text = stripName(text)
         if !open {
             if st.running && isExactly(text, Self.cancelPhrases) {
                 st.cancel(reason: "Stopped — you said “\(text)”")
@@ -642,8 +751,8 @@ final class VoiceController: ObservableObject {
             hint = ignoredHint(text)
             return
         }
-        if hadWake && core(text).isEmpty {
-            if dryRun { dryHeard.append("[wake-only]") }
+        if hadName && core(text).isEmpty {
+            if dryRun { dryHeard.append("[name only]") }
             wake(command: nil)
             addressed = true
             return
@@ -677,7 +786,7 @@ final class VoiceController: ObservableObject {
             q.reply(text)
             return
         }
-        if Self.isFiller(text) {
+        if Self.isFiller(text, name: name) {
             hint = "Didn't catch a request"
             return
         }
@@ -711,33 +820,17 @@ final class VoiceController: ObservableObject {
 
     private static let noiseWords: Set<String> = ["ok", "okay", "yeah", "yes", "yep", "no", "nope", "you", "my", "me", "uh", "um", "umm",
                                                "hmm", "mm", "so", "and", "the", "a", "thanks", "thank", "alright", "right", "sure", "cool",
-                                               "fine", "hey", "hi", "hello", "oh", "well", "jarvis"]
+                                               "fine", "hey", "hi", "hello", "oh", "well"]
 
-    static func isFiller(_ text: String) -> Bool {
+    static func isFiller(_ text: String, name: String = "Jarvis") -> Bool {
         let words = text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
-        return words.count <= 3 && words.allSatisfy { noiseWords.contains($0) }
-    }
-
-    private static let mediaStops = ["close", "stop", "pause", "quit", "exit", "mute", "turn off", "kill", "end", "skip", "next", "lower",
-                                     "volume", "shut"]
-    private static let mediaStarts = ["play", "watch", "listen to", "put on", "stream", "resume", "start playing", "open youtube",
-                                      "open spotify", "open netflix", "open apple music", "open music", "open prime video", "open hotstar"]
-
-    static func startsMedia(_ request: String) -> Bool {
-        let n = " " + request.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ") + " "
-        if mediaStops.contains(where: { n.contains(" " + $0 + " ") }) { return false }
-        return mediaStarts.contains { n.contains(" " + $0 + " ") }
+        return words.count <= 3 && words.allSatisfy { noiseWords.contains($0) || NameMatch.isName($0, name: name) }
     }
 
     func taskFinished(answer: String?, status: String) {
         guard isActive || state == .idle else { return }
         if state == .idle { return }
         let spoken = Self.speakable(answer ?? "", status: status)
-        if Self.startsMedia(AppState.shared.history.last ?? "") && queued.isEmpty && status == "completed" {
-            standbyUntil = Date().addingTimeInterval(30 * 60)
-            speak(spoken, thenListen: false) { [weak self] in self?.enterStandby(hidePanel: true) }
-            return
-        }
         if let next = queued.first {
             queued.removeFirst()
             speak(spoken, thenListen: false) { [weak self] in
@@ -779,11 +872,10 @@ final class VoiceController: ObservableObject {
             return
         }
         resetUtterance()
-        wakeCut = nil
         addressed = false
         duck(false)
         state = .standby
-        hint = "Say “\(wakePhrase), …” anytime"
+        hint = "Say “\(name), …” anytime"
         watchForCalls()
         suppressUntil = Date().addingTimeInterval(0.4)
         ticker?.invalidate()
@@ -811,13 +903,14 @@ final class VoiceController: ObservableObject {
     func approvalRequested(title: String) {
         guard isActive else { return }
         let t = title.hasSuffix("?") ? title : title + "?"
-        let how = otherAudioPlaying(fresh: true) ? " Other audio is playing, so say “Jarvis, yes” or “Jarvis, no”." : " Say yes or no."
+        let how = otherAudioPlaying(fresh: true) && !VoiceID.shared.enrolled ? " Other audio is playing, so say “\(name), yes” or “\(name), no”." : " Say yes or no."
         speak(Self.plain(t) + how, thenListen: true)
     }
 
     func questionAsked(_ q: String) {
         guard isActive else { return }
-        speak(Self.plain(q) + (otherAudioPlaying(fresh: true) ? " Other audio is playing, so start your answer with “Jarvis”." : ""), thenListen: true)
+        let how = otherAudioPlaying(fresh: true) && !VoiceID.shared.enrolled ? " Other audio is playing, so start your answer with “\(name)”." : ""
+        speak(Self.plain(q) + how, thenListen: true)
     }
 
     private func speak(_ text: String, thenListen: Bool, then: (() -> Void)? = nil) {

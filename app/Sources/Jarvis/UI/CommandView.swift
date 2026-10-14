@@ -209,10 +209,11 @@ struct CommandView: View {
                     StatusBar.shared.update()
                 }
             ))
-            Toggle("Always listen for “Jarvis” (hands-free)", isOn: Binding(
+            Toggle("Always listen for “\(voice.name)” (hands-free)", isOn: Binding(
                 get: { voice.alwaysWake },
                 set: { voice.alwaysWake = $0 }
             ))
+            Button(VoiceID.shared.enrolled ? "Voice ID: on…" : "Set up voice ID…") { SettingsWindow.shared.show(tab: 4) }
             Toggle("Echo cancellation (turn off while screen recording)", isOn: Binding(
                 get: { VoiceEngine.echoCancelPreferred },
                 set: { _ in StatusBar.shared.toggleEcho() }
@@ -242,7 +243,7 @@ struct CommandView: View {
         if state.running { return voice.isActive ? "Working… say “stop” to cancel" : "Working… ⌘N starts another task" }
         switch voice.state {
         case .listening: return "Listening…"
-        case .standby: return "Say “Jarvis, …” anytime"
+        case .standby: return "Say “\(voice.name), …” anytime"
         case .speaking: return "Speaking…"
         case .starting: return "Starting voice…"
         default: return "Ask Jarvis to do anything on your Mac…"

@@ -525,7 +525,7 @@ flowchart TB
       <tr><td>Memory</td><td><code>memory.py</code></td><td>SQLite journal and sessions, full-text search, the two long-term memory files, daily notes, progress notes and the log of every memory change.</td></tr>
       <tr><td>Learner</td><td><code>learner.py</code></td><td>Reviews each conversation about two minutes after it ends, updates the memory files, writes or improves written skills, and adds learned cases to recorded ones.</td></tr>
       <tr><td>Watch and replay</td><td><code>teach.py</code>, <code>procedure.py</code>, <code>replay.py</code>, <code>terminal.py</code></td><td>Turns a recording into steps and inputs; adds stages, checkpoints and direct jumps; replays skills without the model; the opt-in terminal hook.</td></tr>
-      <tr><td>Wake word</td><td><code>wakeword.py</code></td><td>A separate process that listens for "Hey Jarvis" with openWakeWord.</td></tr>
+      <tr><td>Voice ID</td><td><code>voiceid.py</code></td><td>A separate process that checks whether speech is your voice, with an on-device speaker model.</td></tr>
       <tr><td>Prompts</td><td><code>prompts.py</code></td><td>The system prompt and the user turn (recap, context, voice or routine mode).</td></tr>
       <tr><td>Providers</td><td><code>providers.py</code></td><td>The provider list, Keychain keys, model lists, and choosing the backend.</td></tr>
       <tr><td>Connectors, skills, routines</td><td><code>connectors.py</code>, <code>skills.py</code>, <code>routines.py</code></td><td>The MCP client hub, saved procedures, and scheduled jobs and watchers.</td></tr>
@@ -712,9 +712,9 @@ flowchart TD
 
   <h3>Using it</h3>
   <ol class="steps">
-    <li><div><strong>"Hey Jarvis, watch me."</strong> The menu-bar icon turns red. Voice waits for the wake word while it watches, so you can keep talking without Jarvis taking it as a command.</div></li>
+    <li><div><strong>"Jarvis, watch me."</strong> The menu-bar icon turns red. Voice waits for its name while it watches, so you can keep talking without Jarvis taking it as a command.</div></li>
     <li><div><strong>Do the task the way you normally would.</strong> Copy values you'll need later (an order number, an email address) instead of retyping them, so Jarvis learns to read them from the screen. Type the values that change each time, even when the field already shows the right one.</div></li>
-    <li><div><strong>The final button.</strong> To include a Submit, Send or Pay without triggering it, hover over it and say "Hey Jarvis, mark this". Pressing it for real also works; Jarvis treats the last button that submitted a form the same way.</div></li>
+    <li><div><strong>The final button.</strong> To include a Submit, Send or Pay without triggering it, hover over it and say "Jarvis, mark this". Pressing it for real also works; Jarvis treats the last button that submitted a form the same way.</div></li>
     <li><div><strong>"Stop watching."</strong> Say what changes each time ("the order number and the priority"). Jarvis saves the skill, dry-runs it up to the final button with your demo's values, and tells you in a few lines what it learned. Correct it in words: "drop step 5", "the subject changes too".</div></li>
     <li><div><strong>Later, just ask:</strong> "file a ticket for order 1077, priority high". Jarvis replays the skill with those values, asks once before the final button (or never, if you chose always allow), and reports what it read and where it ended.</div></li>
   </ol>
@@ -747,7 +747,7 @@ flowchart LR
       <tr><td>Type into a field</td><td>The field's final value, read when you leave it</td><td>Password fields are never read; they become a password input asked for at run time.</td></tr>
       <tr><td>Shortcuts and keys</td><td>⌘ combinations, Return, Tab, Escape</td><td>Repeats are folded into one step.</td></tr>
       <tr><td>Copy</td><td>The element showing the copied text, which becomes a "read" step</td><td>Prefers what's visible and closest to your last click. Password-manager copies are skipped.</td></tr>
-      <tr><td>"Mark this"</td><td>The control under the pointer, not pressed, plus its form</td><td>Hands-free through the wake word.</td></tr>
+      <tr><td>"Mark this"</td><td>The control under the pointer, not pressed, plus its form</td><td>Hands-free by saying the name.</td></tr>
       <tr><td>Switch apps</td><td>An "open app" step</td><td>App activation notifications.</td></tr>
       <tr><td>Double-click a file in Finder</td><td>The file's full path, as an "open file" step</td><td>Read from the item's file address in the Accessibility tree.</td></tr>
       <tr><td>Run a command in a terminal</td><td>The command, its folder and its exit code</td><td>An opt-in zsh hook (one line in <code>~/.zshrc</code>, added only after you approve). Typing in terminal apps isn't recorded as typing.</td></tr>
@@ -964,7 +964,7 @@ flowchart LR
       <tr><td><code>routines.json</code>, <code>skills/&lt;name&gt;/SKILL.md</code></td><td>Scheduled jobs; saved procedures in the standard skill format</td></tr>
       <tr><td><code>skills/&lt;name&gt;/replay.json</code>, <code>shots/</code>, <code>source/</code></td><td>For recorded skills: what replay runs, the step screenshots, and the original recording</td></tr>
       <tr><td><code>teach/</code>, <code>shell/</code></td><td>Recordings in progress or kept for a day; the terminal hook, if turned on</td></tr>
-      <tr><td><code>wakeword/</code>, <code>traces/</code></td><td>The wake-word models; full model traces (kept 14 days)</td></tr>
+      <tr><td><code>voiceid/</code>, <code>traces/</code></td><td>The speaker model and your voiceprint (if you set up voice ID); full model traces (kept 14 days)</td></tr>
       <tr><td><code>logs/</code>, <code>cc-workspace/</code></td><td>App and brain logs; the working folder for Claude Code runs</td></tr>
       <tr><td>Keychain</td><td><code>jarvis-&lt;provider&gt;-api-key</code>, <code>jarvis-connector-&lt;id&gt;</code></td></tr>
     </tbody>
@@ -979,11 +979,14 @@ flowchart LR
 flowchart LR
   mic["Microphone"] --> eng["AVAudioEngine with voice processing: echo cancellation and ducking"]
   eng --> stt["SpeechAnalyzer, on-device"]
-  eng --> ww["Wake-word process: openWakeWord 'hey jarvis'"]
-  ww -->|"fires"| open["Panel opens, Jarvis stops talking, other audio is turned down"]
+  eng --> vid["Voice ID process: was this span you?"]
+  stt --> name["Its name, matched by sound"]
+  name -->|"asleep"| open["Panel opens, other audio is turned down"]
+  vid --> gate["Counts: your voice, the name, or ⌥Space held"]
   stt --> end_["Endpoint: a pause or the first sentence break"]
+  end_ --> gate
   open --> end_
-  end_ --> sub["task.run with voice flag"]
+  gate --> sub["task.run with voice flag"]
   sub --> brain["Brain adds voice-mode instructions: short spoken reply"]
   brain --> tts["Text-to-speech through the same engine"]
   tts --> follow["Listens briefly for a follow-up"]
@@ -991,13 +994,13 @@ flowchart LR
   </div>
   <ul>
     <li><strong>Tap ⌥Space</strong> to listen, or <strong>hold</strong> it and talk as long as you like. Everything said while holding becomes one request.</li>
-    <li><strong>"Hey Jarvis"</strong> is detected by a separate process running openWakeWord's model with onnxruntime on the same audio. It listens for the sound of the phrase rather than a transcript, so it still works over videos and music where the recognizer mishears the name. Only the words after the phrase form the command.</li>
-    <li><strong>Ducking:</strong> while you hold ⌥Space or right after the wake word, other apps' audio is turned down, and restored once the command is captured.</li>
-    <li><strong>Who it listens to:</strong> echo cancellation stays on, so Jarvis doesn't hear itself. While another app plays audio or a task is running, speech counts only after the wake word or while ⌥Space is held; "stop" always works.</li>
-    <li><strong>While watching</strong> (<a href="#teach">chapter 10</a>), voice stays in wake-word standby, so "Hey Jarvis, mark this" and "stop watching" work hands-free and nothing else you say becomes a command.</li>
+    <li><strong>Its name</strong> (default "Jarvis", changeable in Settings → Voice) is matched by how it sounds, not by spelling, so recognizer slips like "Jarus" or "Darius" still count, while ordinary words like "Paris" or "service" don't. It counts at the start of what you say, or at the end after a comma.</li>
+    <li><strong>Voice ID</strong> (optional): read five sentences once, and a separate process checks each request against your voiceprint in about 15 ms, with an open speaker model on the Mac. Only a list of numbers is kept, never audio.</li>
+    <li><strong>Who it listens to:</strong> echo cancellation stays on, so Jarvis doesn't hear itself. In a conversation, with voice ID only your voice counts, even over a video or with people talking nearby, and no name is needed; without it, start with the name while other audio plays. While a task runs, "stop" always works and other requests need the name. Holding ⌥Space always counts.</li>
+    <li><strong>Ducking:</strong> while you hold ⌥Space or right after the name wakes it, other apps' audio is turned down, and restored once the command is captured.</li>
+    <li><strong>While watching</strong> (<a href="#teach">chapter 10</a>), voice stays asleep, so "Jarvis, mark this" and "stop watching" work hands-free and nothing else you say becomes a command.</li>
     <li><strong>Calls:</strong> when another app starts using the mic (Teams, Zoom), Jarvis pauses and releases the mic completely, then resumes once it has been free for 8 seconds.</li>
   </ul>
-  <div class="note warn"><p>The pre-trained "hey jarvis" model is licensed for non-commercial use only. A product would need its own trained model.</p></div>
 </section>
 
 <section id="background">
@@ -1054,7 +1057,7 @@ flowchart LR
       <tr><td><code>UI/AppState.swift</code></td><td>Conversations, tray, timeline events, submit and cancel</td></tr>
       <tr><td><code>UI/CommandView.swift</code>, <code>PanelController.swift</code>, <code>Overlay.swift</code></td><td>The panel, its window behavior, the driving border</td></tr>
       <tr><td><code>UI/SettingsWindow.swift</code>, <code>ConnectorsView.swift</code>, <code>AutomationViews.swift</code>, <code>HistoryWindow.swift</code>, <code>MemoryView.swift</code></td><td>Settings (model, connectors, skills, routines, voice, general), History and the Memory tab</td></tr>
-      <tr><td><code>Voice/VoiceEngine.swift</code>, <code>VoiceController.swift</code>, <code>WakeWord.swift</code>, <code>MicUsage.swift</code></td><td>Audio, speech recognition, speaking, the wake-word process, ducking, call detection</td></tr>
+      <tr><td><code>Voice/VoiceEngine.swift</code>, <code>VoiceController.swift</code>, <code>VoiceID.swift</code>, <code>NameMatch.swift</code>, <code>MicUsage.swift</code></td><td>Audio, speech recognition, speaking, voice ID, matching the name, ducking, call detection</td></tr>
       <tr><td><code>brain/jarvis/server.py</code></td><td>RPC entry point, provider switching, connectors, routine scheduler</td></tr>
       <tr><td><code>agent.py</code></td><td>Tasks, recap, <code>execute_one</code>, screen lease, Anthropic API loop</td></tr>
       <tr><td><code>backends/claude_code.py</code>, <code>mcp_proxy.py</code></td><td>Claude Code login mode and its tool bridge</td></tr>
@@ -1064,7 +1067,7 @@ flowchart LR
       <tr><td><code>policy.py</code>, <code>security.py</code>, <code>sandbox.py</code></td><td>Risk tiers, secret shield, shell sandbox</td></tr>
       <tr><td><code>prompts.py</code>, <code>memory.py</code></td><td>Instructions, storage and the journal chain</td></tr>
       <tr><td><code>connectors.py</code>, <code>skills.py</code>, <code>routines.py</code>, <code>learner.py</code></td><td>MCP hub, skills (run, test, learn), routines, memory learning</td></tr>
-      <tr><td><code>teach.py</code>, <code>procedure.py</code>, <code>replay.py</code>, <code>terminal.py</code>, <code>wakeword.py</code></td><td>Watch and replay; the wake word</td></tr>
+      <tr><td><code>teach.py</code>, <code>procedure.py</code>, <code>replay.py</code>, <code>terminal.py</code>, <code>voiceid.py</code></td><td>Watch and replay; voice ID</td></tr>
       <tr><td><code>brain/tests/</code>, <code>evals/</code></td><td>243 unit tests, including real-sandbox attack tests and watch-and-replay tests; the earlier live task suite</td></tr>
     </tbody>
   </table></div>

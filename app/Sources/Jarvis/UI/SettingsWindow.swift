@@ -245,7 +245,9 @@ struct SettingsView: View {
                 if !on { voice.stop() }
                 StatusBar.shared.update()
             }))
-            Toggle("Always listen for “Hey Jarvis” (hands-free)", isOn: Binding(get: { voice.alwaysWake }, set: { voice.alwaysWake = $0 }))
+            TextField("Name it answers to", text: Binding(get: { voice.name }, set: { voice.name = $0 }), prompt: Text("Jarvis"))
+            Toggle("Always listen for “\(voice.name)” (hands-free)", isOn: Binding(get: { voice.alwaysWake }, set: { voice.alwaysWake = $0 }))
+            VoiceIDRow()
             Toggle("Echo cancellation (turn off only while screen recording)", isOn: Binding(get: { echo }, set: { _ in
                 StatusBar.shared.toggleEcho()
                 echo = VoiceEngine.echoCancelPreferred
@@ -505,5 +507,65 @@ final class SettingsWindow {
         model.routines.reload()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+struct VoiceIDRow: View {
+    @ObservedObject var id = VoiceID.shared
+    @ObservedObject var voice = VoiceController.shared
+
+    var body: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Voice ID")
+                Text(id.enrolled
+                     ? "On — while other audio plays, only your voice counts. Your voiceprint stays on this Mac."
+                     : "Off — while other audio plays, start with “\(voice.name)”. Set it up so only your voice counts.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if id.enrolled { Button("Remove") { id.forget() } }
+            Button(id.enrolled ? "Set up again…" : "Set up…") { voice.beginEnrollment() }
+                .disabled(!voice.autoOn)
+        }
+        .sheet(isPresented: Binding(get: { voice.enrollment != nil }, set: { if !$0 { voice.endEnrollment() } })) {
+            VoiceIDSetup()
+        }
+    }
+}
+
+struct VoiceIDSetup: View {
+    @ObservedObject var voice = VoiceController.shared
+
+    var body: some View {
+        let e = voice.enrollment ?? .init()
+        let lines = VoiceController.enrollLines
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Set up voice ID").font(.title3.bold())
+            Text("Read \(lines.count) short sentences so Jarvis learns your voice. It is stored only on this Mac.")
+                .foregroundStyle(.secondary)
+            ProgressView(value: Double(e.step), total: Double(lines.count))
+            if e.step < lines.count && !e.finished && !e.failed {
+                Text("“\(lines[e.step])”")
+                    .font(.system(size: 18, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 6)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: e.finished ? "checkmark.circle.fill" : e.failed ? "exclamationmark.triangle.fill" : "mic.fill")
+                    .foregroundStyle(e.finished ? Color.green : e.failed ? Color.orange : Color.accentColor)
+                Text(e.status).fixedSize(horizontal: false, vertical: true)
+            }
+            if !e.finished && !e.failed {
+                ProgressView(value: Double(voice.level)).progressViewStyle(.linear).tint(.cyan)
+            }
+            HStack {
+                Spacer()
+                Button(e.finished || e.failed ? "Done" : "Cancel") { voice.endEnrollment() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
     }
 }
