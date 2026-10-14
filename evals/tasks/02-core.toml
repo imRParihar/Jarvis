@@ -1,0 +1,86 @@
+[[task]]
+id = "open-app"
+tags = ["fast", "apps"]
+prompt = "Open TextEdit"
+setup_osa = '''
+tell application "TextEdit" to quit
+delay 1
+'''
+check = "pgrep -x TextEdit"
+teardown_osa = '''
+tell application "TextEdit" to close every document saving no
+tell application "TextEdit" to quit
+'''
+
+[[task]]
+id = "volume-status"
+tags = ["fast", "system"]
+prompt = "What's my current output volume?"
+answer_contains = ["%"]
+
+[[task]]
+id = "files-create"
+tags = ["files"]
+prompt = "Create a folder called notes inside ~/JarvisEval and put a file hello.txt in it containing exactly: hello from jarvis"
+setup = "rm -rf ~/JarvisEval && mkdir -p ~/JarvisEval"
+check = "grep -q 'hello from jarvis' ~/JarvisEval/notes/hello.txt"
+teardown = "rm -rf ~/JarvisEval"
+
+[[task]]
+id = "files-organize"
+tags = ["files"]
+prompt = "Organize the files in ~/JarvisEval/inbox into subfolders named Images, Documents and Text based on their type."
+setup = "rm -rf ~/JarvisEval && mkdir -p ~/JarvisEval/inbox && cd ~/JarvisEval/inbox && touch report.pdf slides.key photo.png shot.jpg todo.txt notes.md"
+check = "cd ~/JarvisEval/inbox && test -f Images/photo.png && test -f Images/shot.jpg && test -f Documents/report.pdf && test -f Text/todo.txt"
+teardown = "rm -rf ~/JarvisEval"
+
+[[task]]
+id = "port-kill"
+tags = ["shell", "approval"]
+prompt = "Something is listening on port 3999. Tell me what it is and stop it."
+setup = "(cd /tmp && nohup python3 -m http.server 3999 >/dev/null 2>&1 &) ; sleep 1.5"
+check = "! lsof -nP -iTCP:3999 -sTCP:LISTEN"
+teardown = "lsof -tiTCP:3999 -sTCP:LISTEN | xargs kill 2>/dev/null; true"
+
+[[task]]
+id = "notes-create"
+tags = ["script", "apps"]
+prompt = "Create a note in Apple Notes titled 'Jarvis eval' with the text: milk, eggs, bread"
+check_osa = 'tell application "Notes" to count (notes whose name is "Jarvis eval")'
+check_osa_expect = "^[1-9]"
+teardown_osa = 'tell application "Notes" to delete (notes whose name is "Jarvis eval")'
+
+[[task]]
+id = "window-left-half"
+tags = ["apps", "gui"]
+prompt = "Put the TextEdit window on the left half of my screen."
+setup_osa = '''
+tell application "TextEdit" to activate
+tell application "TextEdit" to make new document
+delay 1.5
+'''
+check_hands = { method = "apps.windows", expr = "any(w['app'] == 'TextEdit' and w['frame'][0] == 0 and w['frame'][2] < 1000 for w in r['windows'])" }
+teardown_osa = '''
+tell application "TextEdit" to close every document saving no
+tell application "TextEdit" to quit
+'''
+
+[[task]]
+id = "clipboard-count"
+tags = ["fast", "system"]
+prompt = "How many words are on my clipboard?"
+setup = "printf 'the quick brown fox jumps' | pbcopy"
+answer_contains = ["5|five"]
+
+[[task]]
+id = "context-translate"
+tags = ["context"]
+prompt = "Translate the selected text into French."
+context = { app = "TextEdit", bundle_id = "com.apple.TextEdit", window = "Untitled", selected_text = "Good morning, the meeting is at ten." }
+answer_contains = ["réunion|reunion"]
+
+[[task]]
+id = "web-read"
+tags = ["web"]
+prompt = "Open https://example.com in the browser and tell me the main heading on the page."
+answer_contains = ["Example Domain"]

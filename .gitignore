@@ -1,0 +1,23 @@
+# Build output and local tooling
+build/
+app/.build/
+brain/.venv/
+**/__pycache__/
+*.pyc
+.DS_Store
+
+# Local code-signing identity (created by scripts/setup-signing.sh)
+.signing/
+
+# Eval run output
+evals/results/
+
+# Private: kept on the maintainer's Mac, not part of the public release
+brain/jarvis/backends/claude_code.py
+brain/jarvis/mcp_proxy.py
+brain/jarvis/tools/delegate.py
+PLAN.md
+recording/
+
+# Partial downloads
+*.part
