@@ -114,7 +114,7 @@ final class VoiceEngine: NSObject {
         }
         let a = SpeechAnalyzer(modules: [t], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
         let ctx = AnalysisContext()
-        ctx.contextualStrings[.general] = Array(Set(["Jarvis"] + vocabulary)).prefix(200).map { $0 }
+        ctx.contextualStrings[.general] = Array(NSOrderedSet(array: vocabulary).array.compactMap { $0 as? String }.prefix(200))
         try? await a.setContext(ctx)
         guard let fmt = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else {
             throw HandsError("no audio format for speech analysis")
@@ -345,7 +345,7 @@ final class VoiceEngine: NSObject {
             startFrame = framesFed
             framesFed += AVAudioFramePosition(out.frameLength)
         }
-        WakeWord.shared.feed(out, frame: startFrame)
+        VoiceID.shared.feed(out, frame: startFrame)
         cont.yield(AnalyzerInput(buffer: out))
     }
 
