@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .hands import HandsError
 from .policy import DESTRUCTIVE, REVERSIBLE, Assessment, assess_label, assess_shell
-from .procedure import NAV_ROLES, PLACE, describe_check, stage_of, upgrade, url_matches, variation_line, variations_for
+from .procedure import NAV_ROLES, PLACE, describe_check, knowledge_lines, stage_of, upgrade, url_matches, variation_line, variations_for
 from .teach import BROWSERS, TEXT_ROLES, describe, produced, target_name
 from .tools.base import ToolContext, ToolOutput
 from .tools.computer import MIN_CHANGED
@@ -346,6 +346,13 @@ class Replayer:
             text.append("Later stages:\n" + "\n".join(f"{k}. {st['goal']} (steps {st['from']}–{st['to']})" for k, st in later))
         elif not stage and i < n:
             text.append("Still to do:\n" + "\n".join(f"{s['id']}. {describe(s)}" for s in steps[i:]))
+        lo, hi = (stage["from"], stage["to"]) if stage else (1, n)
+        notes = [f"- step {x['id']}: {note}" for x in steps[lo - 1:hi] for note in x.get("notes") or []]
+        if notes:
+            text.append("What the user said or noted in this part of the demo:\n" + "\n".join(notes))
+        known = knowledge_lines(spec.get("knowledge"))
+        if known:
+            text.append("From the demo:\n" + "\n".join(known).strip())
         known_vars = variations_for(spec, s_no)
         if known_vars:
             text.append("Known variations of this task:\n" + "\n".join(variation_line(v) for v in known_vars))

@@ -186,6 +186,16 @@ final class VoiceController: ObservableObject {
         setPartial(stripName(current))
     }
 
+    private func narrate(_ text: String, you: Bool?) {
+        guard text.split(separator: " ").count >= 3, !Self.isFiller(text, name: name) else { return }
+        let mine = you == true || (you == nil && !VoiceID.shared.enrolled && !otherAudioPlaying(fresh: true))
+        guard mine else { return }
+        Watcher.shared.note(text, from: spokeFrom, to: spokeTo)
+        if dryRun { dryHeard.append("[noted: \(text)]") }
+        let clip = text.count > 50 ? String(text.prefix(50)) + "…" : text
+        hint = "Noted while watching: “\(clip)”"
+    }
+
     private func note(_ what: String, _ r: JSONObject?) {
         guard let r else { return }
         rawEvents.append("V \(what) score=\(r["score"] ?? "-") voiced=\(r["voiced"] ?? "-") match=\(r["match"] ?? "-")")
@@ -631,8 +641,13 @@ final class VoiceController: ObservableObject {
         }
     }
 
+    private var spokeFrom: Date?
+    private var spokeTo = Date()
+
     private func finishUtterance() {
         let heard = finalized.isEmpty ? volatile : finalized
+        spokeFrom = utteranceBegan
+        spokeTo = lastResult
         let from = nameAt ?? utteranceFrom
         let began = utteranceFrom
         let to = utteranceTo
@@ -647,7 +662,7 @@ final class VoiceController: ObservableObject {
             if let began { enrollHeard(text, from: began, to: max(to, began)) }
             return
         }
-        if asleep { return }
+        if asleep && !(Watcher.shared.active && enrollment == nil) { return }
         guard !addressed, let from, VoiceID.shared.enrolled else {
             complete(text, you: nil)
             return
@@ -731,6 +746,10 @@ final class VoiceController: ObservableObject {
         duck(false)
         let letters = text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
         guard letters >= 2 else { return }
+        if Watcher.shared.active, enrollment == nil, !addressed, !invited, nameCommand(text) == nil {
+            narrate(text, you: you)
+            return
+        }
         if state == .standby { return }
         if you == false && !addressed {
             if dryRun { dryHeard.append("[not you: \(text)]") }

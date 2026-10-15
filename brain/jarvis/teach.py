@@ -159,6 +159,7 @@ def build_steps(events: list[dict]) -> list[dict]:
     skip_return = False
     opened: set[str] = set()
     taken: dict[str, str] = {}
+    said: list[dict] = []
 
     def ensure_app(app: dict) -> None:
         nonlocal current
@@ -174,8 +175,17 @@ def build_steps(events: list[dict]) -> list[dict]:
             opened.add(b)
 
     for i, e in enumerate(events):
+        for st in reversed(steps):
+            if "t" in st:
+                break
+            st["t"] = float(events[i - 1].get("t") or 0) if i else 0.0
         kind = e.get("kind")
         app = e.get("app") or current or {}
+        if kind == "say":
+            if str(e.get("text") or "").strip():
+                start = float(e.get("t") or 0)
+                said.append({"t": (start + float(e.get("end") or start)) / 2, "text": str(e["text"]).strip()})
+            continue
         if kind == "app":
             continue
         if kind == "shell":
@@ -298,9 +308,31 @@ def build_steps(events: list[dict]) -> list[dict]:
         if name and len(value) >= 3:
             for k in range(idx + 1, len(steps)):
                 steps[k] = substitute(steps[k], {name: value})
+    for st in reversed(steps):
+        if "t" in st:
+            break
+        st["t"] = float(events[-1].get("t") or 0) if events else 0.0
+    attach_said(steps, said)
     for n, st in enumerate(steps, 1):
+        st.pop("t", None)
         st["id"] = n
     return steps
+
+
+def attach_said(steps: list[dict], said: list[dict]) -> None:
+    times = []
+    nxt = None
+    for st in reversed(steps):
+        if "t" in st:
+            nxt = st["t"]
+        times.append(nxt)
+    times.reverse()
+    for line in said:
+        at = next((k for k, t in enumerate(times) if t is not None and t > line["t"]), None)
+        if at is None and steps:
+            steps[-1].setdefault("said_after", []).append(line["text"])
+        elif at is not None:
+            steps[at].setdefault("said", []).append(line["text"])
 
 
 REGIONS = {"AXGroup", "AXLayoutArea", "AXGenericElement", "AXUnknown", "AXScrollArea", "AXSplitGroup", "AXWebArea", ""}
@@ -415,7 +447,12 @@ def describe(step: dict) -> str:
 
 
 def render_steps(steps: list[dict]) -> str:
-    return "\n".join(f"{s['id']}. {describe(s)}" for s in steps)
+    out = []
+    for s in steps:
+        out += [f"   — you said: “{t}”" for t in s.get("said") or []]
+        out.append(f"{s['id']}. {describe(s)}")
+        out += [f"   — you said: “{t}”" for t in s.get("said_after") or []]
+    return "\n".join(out)
 
 
 SWAP_KEYS = {"target", "form", "text", "url", "page", "path", "label", "near", "window", "value", "id", "command", "cwd"}
@@ -562,6 +599,11 @@ def merged_edit(skill, source: Path, inp: dict) -> dict:
     except (OSError, ValueError):
         cur = {}
     src_of = {int(s["id"]): int(s.get("src") or s["id"]) for s in cur.get("steps", [])}
+    if not src_of:
+        try:
+            src_of = {int(s["id"]): int(s["id"]) for s in json.loads((source / "recording.json").read_text()).get("steps", [])}
+        except (OSError, ValueError):
+            src_of = {}
     params = {p["name"]: p for p in prev.get("params") or [] if p.get("name")}
     for p in inp.get("params") or []:
         if p.get("name"):
@@ -574,6 +616,44 @@ def merged_edit(skill, source: Path, inp: dict) -> dict:
     if inp.get("checks"):
         out["checks"] = (prev.get("checks") or []) + [{**c, "step": src_of.get(int(c.get("step") or 0), 0)} for c in inp["checks"]
                                                       if isinstance(c, dict)]
+    if inp.get("notes"):
+        out["notes"] = (prev.get("notes") or []) + [{**n, "step": src_of.get(int(n.get("step") or 0), 0)} for n in inp["notes"]
+                                                    if isinstance(n, dict)]
+    for key in ("tried", "lessons", "replay"):
+        if key in inp:
+            out[key] = inp[key]
+    return out
+
+
+def saved_knowledge(inp: dict) -> dict:
+    return {k: inp[k] for k in ("notes", "tried", "lessons", "replay") if k in inp}
+
+
+def step_span(value) -> str:
+    if isinstance(value, list):
+        nums = sorted(int(x) for x in value if str(x).strip().lstrip("-").isdigit())
+        return f"{nums[0]}–{nums[-1]}" if len(nums) > 1 else str(nums[0]) if nums else ""
+    return str(value or "").replace("-", "–").strip()
+
+
+def knowledge_of(inp: dict, steps: list[dict], drop: set[int]) -> dict:
+    tried = []
+    for t in inp.get("tried") or []:
+        if not isinstance(t, dict) or not str(t.get("what") or "").strip():
+            continue
+        tried.append({"steps": step_span(t.get("steps")), "what": str(t["what"]).strip(), "result": str(t.get("result") or "").strip()})
+    lessons = [str(x).strip() for x in inp.get("lessons") or [] if str(x).strip()]
+    elsewhere = [f"(around step {s['id']}) {line}" for s in steps if s.get("id") in drop
+                 for line in (s.get("said") or []) + (s.get("said_after") or [])]
+    elsewhere += [f"(around dropped step {n.get('step')}) {str(n['text']).strip()}" for n in inp.get("notes") or []
+                  if isinstance(n, dict) and int(n.get("step") or 0) in drop and str(n.get("text") or "").strip()]
+    out = {}
+    if tried:
+        out["tried"] = tried
+    if lessons:
+        out["lessons"] = lessons
+    if elsewhere:
+        out["also_said"] = elsewhere
     return out
 
 
@@ -586,6 +666,12 @@ class TeachTool(Tool):
         "params (values from the demo that will change next time: [{name, value, description}]), drop (step numbers that were noise), "
         "stages ([{first, goal}]: the step number each stage of the task starts at and what it achieves, in the user's terms), checks "
         "(optional extra checkpoints: [{step, type: page|value|field|exists, url|name+pattern|target+equals, when: before|after, why}]). "
+        "What the user says out loud while you watch is kept on the timeline (shown as “you said” at stop) and becomes notes on the "
+        "steps; `note` (text, while watching) adds something they typed or asked you to note. More `save` fields, for any kind of "
+        "task: notes ([{step, text}] — extra things to keep in mind at a step), tried ([{steps, what, result}] — other ways the user "
+        "tried in the demo and what happened; drop those steps from the replay), lessons (general takeaways: what worked, how to "
+        "tell it worked), replay (false when the demo has no single path worth replaying — the path depends on what turns up — so "
+        "the skill is saved as guidance instead). "
         "`mark` (while watching) records the control under the user's pointer as a step without pressing it — for a final "
         "Submit/Send/Pay they don't want to trigger during the demo. `save` with edit=true and an existing skill's name changes it later "
         "from its stored recording (drop uses the skill's own step numbers; params/stages/description override). `terminal` (setting: "
@@ -594,7 +680,14 @@ class TeachTool(Tool):
     input_schema = {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["start", "stop", "save", "mark", "status", "terminal"]},
+            "action": {"type": "string", "enum": ["start", "stop", "save", "mark", "note", "status", "terminal"]},
+            "text": {"type": "string"},
+            "notes": {"type": "array", "items": {"type": "object", "properties": {
+                "step": {"type": "integer"}, "text": {"type": "string"}}, "required": ["step", "text"]}},
+            "tried": {"type": "array", "items": {"type": "object", "properties": {
+                "steps": {"type": "string"}, "what": {"type": "string"}, "result": {"type": "string"}}, "required": ["what"]}},
+            "lessons": {"type": "array", "items": {"type": "string"}},
+            "replay": {"type": "boolean"},
             "edit": {"type": "boolean"},
             "setting": {"type": "string", "enum": ["on", "off", "status"]},
             "task": {"type": "string"},
@@ -621,7 +714,8 @@ class TeachTool(Tool):
                             assessment=Assessment(DESTRUCTIVE, "changes your shell startup file (~/.zshrc)"),
                             approval_title="Let Jarvis record terminal commands while it watches you?")
         titles = {"start": "Start watching your steps", "stop": "Stop watching", "save": f"Save skill “{slug(inp.get('name') or 'skill')}”",
-                  "status": "Check the recording", "mark": "Mark the control under your pointer", "terminal": "Terminal recording"}
+                  "status": "Check the recording", "mark": "Mark the control under your pointer", "terminal": "Terminal recording",
+                  "note": "Add a note to the recording"}
         if a == "save" and inp.get("edit"):
             titles["save"] = f"Update skill “{slug(inp.get('name') or 'skill')}”"
         tier = READ if a == "status" or (a == "terminal" and inp.get("setting") != "off") else REVERSIBLE
@@ -660,6 +754,12 @@ class TeachTool(Tool):
             t = r.get("target") or {}
             return ToolOutput(f"Marked {target_name(t)} in {(r.get('app') or {}).get('name', 'the app')} as a step (not pressed). It runs for real "
                               "when the skill is replayed. Watching continues.", "marked")
+        if a == "note":
+            text = str(inp.get("text") or "").strip()
+            if not text:
+                return ToolOutput("note needs the text to keep", ok=False)
+            await ctx.hands.call("watch.note", text=text)
+            return ToolOutput(f"Noted on the recording: “{text}”. Watching continues.", "noted")
         if a == "status":
             s = await ctx.hands.call("watch.status")
             return ToolOutput(f"{'Watching' if s.get('active') else 'Not watching'}: {s.get('count', 0)} events so far.", "status")
@@ -674,7 +774,7 @@ class TeachTool(Tool):
             except (OSError, ValueError):
                 started = time.time() - float(r.get("seconds") or 0)
             shell = terminal.events(folder, started)
-            raw = r.get("events") or []
+            raw = sorted(r.get("events") or [], key=lambda e: float(e.get("t") or 0))
             steps = build_steps(terminal.merge(raw, shell))
             used_terminal = any((e.get("app") or {}).get("bundle_id") in TERMINAL_BUNDLES for e in raw)
             failed = sum(1 for e in shell if int(e.get("exit") or 0) != 0 and not interactive(e.get("command", "")))
@@ -694,8 +794,17 @@ class TeachTool(Tool):
                     "terminal setting=on (adds one line to ~/.zshrc; they approve it)."))
             if failed:
                 read_note += f"\n\n{failed} terminal command{'s' if failed != 1 else ''} that failed in the demo were left out."
+            spoken = sum(len(s.get("said") or []) + len(s.get("said_after") or []) for s in steps)
+            if spoken:
+                read_note += (f"\n\nThe user spoke {spoken} time{'s' if spoken != 1 else ''} while working (“you said” lines). Use it: "
+                              "reasons and intentions shape stage goals; things to keep in mind stay as notes on their steps (they're kept "
+                              "automatically); remarks like “that didn't work” or “this is the one” tell you which tries failed.")
             return ToolOutput(f"Recorded {len(steps)} steps in {r.get('seconds', 0):.0f} s:\n{render_steps(steps)}{read_note}\n\n"
-                              f"Proposed stages:\n{proposed}\n\nNext: teach save "
+                              f"Proposed stages:\n{proposed}\n\nFirst look at the shape of the demo. If the user went one way, save it as below. "
+                              "If they tried several ways before one worked (or went back and redid parts), keep only the way that worked as the "
+                              "replay: drop the other tries' steps and describe each in tried (what, result), and put what was learned in "
+                              "lessons. If there's no single path worth replaying because each time depends on what turns up, save with "
+                              "replay=false: it keeps what worked, what didn't and the user's words as guidance.\n\nNext: teach save "
                               "with a clear name and description; list as params only the values the user chooses each time (typed or "
                               "picked, like a branch or environment name — the tool turns them into inputs everywhere they appear), and "
                               "drop steps that were noise. Give stages: keep or adjust the split above and write each goal as what that part "
@@ -727,7 +836,17 @@ class TeachTool(Tool):
                 return ToolOutput("save needs a name and a description", ok=False)
             data = json.loads((folder / "recording.json").read_text())
             drop = {int(x) for x in inp.get("drop") or []}
+            authored_notes = [n for n in inp.get("notes") or [] if isinstance(n, dict) and str(n.get("text") or "").strip()]
+            knowledge = knowledge_of(inp, data.get("steps", []), drop)
             steps = [s for s in data.get("steps", []) if s.get("id") not in drop]
+            for st in steps:
+                said = (st.pop("said", None) or []) + (st.pop("said_after", None) or [])
+                mine = [str(n["text"]).strip() for n in authored_notes if int(n.get("step") or 0) == st.get("id")]
+                if said or mine:
+                    st["notes"] = said + mine
+            replay = inp.get("replay") is not False
+            if not replay:
+                return self.save_guide(name, desc, steps, knowledge, folder, data, inp, drop, edit, home)
             raw_params = [p for p in inp.get("params") or [] if p.get("name") and not p.get("secret")]
             params = list(raw_params)
             reads = set(produced(steps))
@@ -781,7 +900,7 @@ class TeachTool(Tool):
                 except (OSError, ValueError, AttributeError):
                     variations = []
             reads = produced(steps)
-            skill = self.store.save(name, desc, render_body(desc, inputs, steps, stages, variations))
+            skill = self.store.save(name, desc, render_body(desc, inputs, steps, stages, variations, knowledge))
             out = skill.path.parent
             shots = out / "shots"
             shutil.rmtree(shots, ignore_errors=True)
@@ -794,21 +913,9 @@ class TeachTool(Tool):
                 else:
                     s.pop("shot", None)
             (out / "replay.json").write_text(json.dumps({"version": 3, "recorded": data.get("recorded") or folder.name, "goal": desc,
-                                                         "params": inputs, "stages": stages, "variations": variations, "steps": steps}, indent=2))
-            source = out / "source"
-            if not edit:
-                shutil.rmtree(source, ignore_errors=True)
-                source.mkdir()
-                (source / "recording.json").write_text(json.dumps({**data, "recorded": folder.name}, indent=2))
-                if (folder / "shots").exists():
-                    shutil.copytree(folder / "shots", source / "shots")
-                (folder / "saved.txt").write_text(skill.name)
-                for other in teach_dir(home).iterdir():
-                    if other.is_dir() and other != folder and (other / "recording.json").exists():
-                        shutil.rmtree(other, ignore_errors=True)
-            (source / "save.json").write_text(json.dumps({"description": desc, "params": raw_params, "drop": sorted(drop),
-                                                          "stages": [g for g in inp.get("stages") or [] if isinstance(g, dict)],
-                                                          "checks": [c for c in inp.get("checks") or [] if isinstance(c, dict)]}, indent=2))
+                                                         "params": inputs, "stages": stages, "variations": variations,
+                                                         **({"knowledge": knowledge} if knowledge else {}), "steps": steps}, indent=2))
+            keep_source(out, folder, data, inp, desc, raw_params, drop, edit, home, skill.name)
             checks = [f"{s['id']}: {describe_check(c)}" for s in steps for c in s.get("expect") or []]
             rows, joined, left = placement_report(found, {o: k for k, o in enumerate(old_ids, 1)})
             names = ", ".join(i["name"] for i in inputs) or "none"
@@ -832,12 +939,56 @@ class TeachTool(Tool):
                 report += (f"\nStep {commit['id']} ({target_name(commit.get('target') or {})}) submitted the form in the demo, so each run "
                            + (f"checks it first ({'; '.join(before)}) and " if before else "") + "asks before pressing it, unless the user "
                            "chooses to always allow it.")
-            tail = (f"Next: run skill test with name “{skill.name}” now — it replays up to the submitting step with the demo's values (nothing "
-                    "is submitted) and reports anything that doesn't replay. Then tell the user in 2–4 lines what was learned (stages, "
-                    "inputs, anything shortened or cleaned up, the test result) and that they can correct it in words (e.g. “drop step 5”, "
-                    "“the server name changes too”, “stage 2 is …”) — apply that with teach save edit=true and the same name, using the "
-                    "skill's own step numbers.")
+            tail = AFTER_SAVE
             return ToolOutput(f"{'Updated' if edit else 'Saved'} skill “{skill.name}” with {len(steps)} recorded steps in {len(stages)} stages "
-                              f"({staged}) and {len(checks)} checkpoints (inputs: {names}{extra}).{skipped}{report}\n{tail}", skill.name,
-                              created=(str(skill.path),))
+                              f"({staged}) and {len(checks)} checkpoints (inputs: {names}{extra}).{skipped}{report}{learned_line(knowledge)}\n{tail}",
+                              skill.name, created=(str(skill.path),))
         return ToolOutput(f"unknown action {a}", ok=False)
+
+    def save_guide(self, name: str, desc: str, steps: list[dict], knowledge: dict, folder: Path, data: dict, inp: dict,
+                   drop: set[int], edit: bool, home: Path) -> ToolOutput:
+        from .procedure import render_guide
+        skill = self.store.save(name, desc, render_guide(desc, steps, knowledge))
+        out = skill.path.parent
+        (out / "replay.json").unlink(missing_ok=True)
+        shutil.rmtree(out / "shots", ignore_errors=True)
+        raw_params = [p for p in inp.get("params") or [] if p.get("name") and not p.get("secret")]
+        keep_source(out, folder, data, inp, desc, raw_params, drop, edit, home, skill.name)
+        return ToolOutput(f"{'Updated' if edit else 'Saved'} “{skill.name}” as guidance, not a replay: {len(steps)} reference steps"
+                          f"{learned_line(knowledge)}\n{AFTER_SAVE}", skill.name, created=(str(skill.path),))
+
+
+def learned_line(knowledge: dict) -> str:
+    parts = []
+    if knowledge.get("lessons"):
+        parts.append(f"{len(knowledge['lessons'])} lesson{'s' if len(knowledge['lessons']) != 1 else ''}")
+    if knowledge.get("tried"):
+        parts.append(f"{len(knowledge['tried'])} other way{'s' if len(knowledge['tried']) != 1 else ''} tried")
+    if knowledge.get("also_said"):
+        parts.append(f"{len(knowledge['also_said'])} remark{'s' if len(knowledge['also_said']) != 1 else ''} from dropped steps")
+    return f"\nAlso kept: {', '.join(parts)}." if parts else ""
+
+
+def keep_source(out: Path, folder: Path, data: dict, inp: dict, desc: str, raw_params: list, drop: set[int], edit: bool, home: Path,
+                skill_name: str) -> None:
+    source = out / "source"
+    if not edit:
+        shutil.rmtree(source, ignore_errors=True)
+        source.mkdir()
+        (source / "recording.json").write_text(json.dumps({**data, "recorded": folder.name}, indent=2))
+        if (folder / "shots").exists():
+            shutil.copytree(folder / "shots", source / "shots")
+        (folder / "saved.txt").write_text(skill_name)
+        for other in teach_dir(home).iterdir():
+            if other.is_dir() and other != folder and (other / "recording.json").exists():
+                shutil.rmtree(other, ignore_errors=True)
+    (source / "save.json").write_text(json.dumps({"description": desc, "params": raw_params, "drop": sorted(drop),
+                                                  "stages": [g for g in inp.get("stages") or [] if isinstance(g, dict)],
+                                                  "checks": [c for c in inp.get("checks") or [] if isinstance(c, dict)],
+                                                  **saved_knowledge(inp)}, indent=2))
+
+
+AFTER_SAVE = ("Next: tell the user in 2–4 lines what was learned (stages, inputs, anything shortened or cleaned up) and that they "
+              "can correct it in words (e.g. “drop step 5”, “the server name changes too”, “stage 2 is …”) — apply that with teach "
+              "save edit=true and the same name, using the skill's own step numbers. Don't run or test the skill now: the task may "
+              "not be repeatable yet, so it runs only when the user asks for it.")

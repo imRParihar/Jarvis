@@ -712,10 +712,10 @@ flowchart TD
 
   <h3>Using it</h3>
   <ol class="steps">
-    <li><div><strong>"Jarvis, watch me."</strong> The menu-bar icon turns red. Voice waits for its name while it watches, so you can keep talking without Jarvis taking it as a command.</div></li>
+    <li><div><strong>"Jarvis, watch me."</strong> The menu-bar icon turns red. Voice waits for its name while it watches, so you can keep talking without Jarvis taking it as a command. What you say in your own voice is kept as notes at the point you said it ("keep in mind the export takes a while", "that didn't work"); you never have to narrate.</div></li>
     <li><div><strong>Do the task the way you normally would.</strong> Copy values you'll need later (an order number, an email address) instead of retyping them, so Jarvis learns to read them from the screen. Type the values that change each time, even when the field already shows the right one.</div></li>
     <li><div><strong>The final button.</strong> To include a Submit, Send or Pay without triggering it, hover over it and say "Jarvis, mark this". Pressing it for real also works; Jarvis treats the last button that submitted a form the same way.</div></li>
-    <li><div><strong>"Stop watching."</strong> Say what changes each time ("the order number and the priority"). Jarvis saves the skill, dry-runs it up to the final button with your demo's values, and tells you in a few lines what it learned. Correct it in words: "drop step 5", "the subject changes too".</div></li>
+    <li><div><strong>"Stop watching."</strong> Say what changes each time ("the order number and the priority"). Jarvis saves the skill and tells you in a few lines what it learned. It doesn't replay it then; it runs when you ask. Correct it in words: "drop step 5", "the subject changes too". If you tried several ways, it replays only the one that worked and keeps the others, with what happened, as notes. If each time depends on what turns up, it saves the demo as guidance rather than a replay.</div></li>
     <li><div><strong>Later, just ask:</strong> "file a ticket for order 1077, priority high". Jarvis replays the skill with those values, asks once before the final button (or never, if you chose always allow), and reports what it read and where it ended.</div></li>
   </ol>
   <div class="figure">
@@ -726,7 +726,7 @@ flowchart LR
   watcher --> build["teach.py: steps, cleanup, read steps"]
   build --> save["teach save: inputs, direct jumps, stages, checkpoints, submit step"]
   save --> skill[("Skill folder: SKILL.md, replay.json, shots, source")]
-  skill --> test["skill test: dry run up to the final button"]
+  skill --> test["skill test, when you ask: dry run up to the final button"]
   skill --> run["skill run: the Replayer"]
   run -->|"checks pass"| done(["Report: stages, values read, final page"])
   run -->|"a step or check fails"| agent["The agent reaches that stage's goal its own way"]
@@ -762,7 +762,7 @@ flowchart LR
     <li><div><strong>Direct jumps.</strong> Clicks that start at a fixed address and follow fixed links collapse into one "Go to" the page they reached. They never skip a step that depends on an input, a value read, typing or a pick from a list.</div></li>
     <li><div><strong>Stages and checkpoints.</strong> Steps are grouped into stages named by what they achieve ("Find the order and read the customer's email"), and each step gets checks the replay can verify without the model.</div></li>
     <li><div><strong>The submitting step.</strong> A marked step, or the last button that submitted a form holding this run's values, is checked before it's pressed and asks you first.</div></li>
-    <li><div><strong>Test and summary.</strong> Jarvis runs <code>skill test</code> right away: a dry run with your demo's values that stops before anything that changes something. Then it tells you what it learned. The recording stays with the skill, so a correction in words works any time later.</div></li>
+    <li><div><strong>Summary.</strong> Jarvis tells you what it learned and doesn't replay anything yet, since the task may not be repeatable right away. Ask it to test the skill whenever you like: <code>skill test</code> is a dry run with your demo's values that stops before anything that changes something. The recording stays with the skill, so a correction in words works any time later.</div></li>
   </ol>
   <div class="tablewrap"><table>
     <thead><tr><th>Recorded text</th><th>Input</th><th>Saved as</th><th>Why</th></tr></thead>

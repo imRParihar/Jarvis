@@ -356,7 +356,36 @@ def variations_for(spec: dict, stage: int) -> list[dict]:
     return [v for v in spec.get("variations") or [] if not v.get("stage") or v.get("stage") == stage]
 
 
-def render_body(desc: str, inputs: list[dict], steps: list[dict], stages: list[dict], variations: list[dict]) -> str:
+def knowledge_lines(k: dict | None) -> list[str]:
+    k = k or {}
+    out: list[str] = []
+    if k.get("lessons"):
+        out += ["Learned:"] + [f"- {x}" for x in k["lessons"]] + [""]
+    if k.get("tried"):
+        out.append("Also tried in the demo:")
+        for t in k["tried"]:
+            where = f" (demo steps {t['steps']})" if t.get("steps") else ""
+            out.append(f"- {t['what']}{where}" + (f" → {t['result']}" if t.get("result") else ""))
+        out.append("")
+    if k.get("also_said"):
+        out += ["Also said during the demo:"] + [f"- {x}" for x in k["also_said"]] + [""]
+    return out
+
+
+def render_guide(desc: str, steps: list[dict], knowledge: dict) -> str:
+    lines = [desc, "", "Learned from a demonstration whose path depends on what turns up, so it isn't replayed step by step. Use it as "
+             "guidance: start from what worked, skip what didn't, and check the result the way the user did.", ""]
+    lines += knowledge_lines(knowledge)
+    if steps:
+        lines.append("What the user did (demo step numbers, for reference):")
+        for st in steps:
+            lines.append(f"{st['id']}. {describe(st)}")
+            lines += [f"   note: {n}" for n in st.get("notes") or []]
+    return "\n".join(lines).rstrip()
+
+
+def render_body(desc: str, inputs: list[dict], steps: list[dict], stages: list[dict], variations: list[dict],
+                knowledge: dict | None = None) -> str:
     lines = [desc, "", "Recorded from a demonstration. `skill run` replays the steps directly and checks as it goes that each stage "
              "reaches what it reached in the demo. If a step or a check fails, it stops and hands that stage to you: reach the stage's "
              "goal your own way, then continue with `skill run` start_at as it says.", ""]
@@ -376,6 +405,10 @@ def render_body(desc: str, inputs: list[dict], steps: list[dict], stages: list[d
             lines.append(f"   {s['id']}. {describe(s)}")
             for c in s.get("expect") or []:
                 lines.append(f"      check: {describe_check(c)}")
+            lines += [f"      note: {n}" for n in s.get("notes") or []]
+    extra = knowledge_lines(knowledge)
+    if extra:
+        lines += [""] + extra[:-1]
     if variations:
         lines += ["", "Variations learned:"] + [variation_line(v) for v in variations]
     return "\n".join(lines)
