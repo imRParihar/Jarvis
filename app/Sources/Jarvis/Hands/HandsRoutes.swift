@@ -77,6 +77,10 @@ enum HandsRoutes {
         s.register("watch.stop") { _ in await MainActor.run { Watcher.shared.finish() } }
         s.register("watch.status") { _ in Watcher.shared.status() }
         s.register("watch.mark") { _ in try await MainActor.run { try Watcher.shared.mark() } }
+        s.register("watch.note") { p in
+            await MainActor.run { Watcher.shared.note(p.str("text") ?? "") }
+            return ["ok": Watcher.shared.active]
+        }
         s.register("dev.ancestry") { p in
             let app = try AX.resolveApp(p)
             let hits = AX.findByLabel(root: AX.windowRoot(app), pid: app.processIdentifier, label: p.str("label") ?? "", role: p.str("role"), limit: 4)

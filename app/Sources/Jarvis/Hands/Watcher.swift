@@ -151,6 +151,15 @@ final class Watcher {
 
     private func elapsed() -> Double { (Date().timeIntervalSince(started) * 100).rounded() / 100 }
 
+    func note(_ text: String, from: Date? = nil, to: Date? = nil) {
+        guard active else { return }
+        func at(_ d: Date?) -> Double { max(0, ((d ?? Date()).timeIntervalSince(started) * 100).rounded() / 100) }
+        var ev: JSONObject = ["kind": "say", "text": text, "end": at(to)]
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != me { ev["app"] = appInfo(app) }
+        let idx = append(ev)
+        patch(idx, ["t": at(from)])
+    }
+
     private func appInfo(_ app: NSRunningApplication) -> JSONObject {
         ["name": app.localizedName ?? "", "bundle_id": app.bundleIdentifier ?? ""]
     }

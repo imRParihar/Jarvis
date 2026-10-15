@@ -168,7 +168,7 @@ class SkillTool(Tool):
         "like changing a field it never touches; it checks each stage reached what the demo reached and hands you the stage's goal "
         "when something differs); `learn` (name, when, do, stage) records a case the recording doesn't cover and how you handled it, "
         "so later runs know it; `test` (name, optional params) dry-runs a [recorded] skill up to its submitting step with the demo's "
-        "values — nothing is submitted — right after it's saved; `save` (name; "
+        "values — nothing is submitted — only when the user asks to test it; `save` (name; "
         "description = what it does + when to use it; instructions = the general steps that worked, inputs, checks, pitfalls); "
         "`list`; `delete`."
     )
