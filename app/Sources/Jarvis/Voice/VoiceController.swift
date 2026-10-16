@@ -186,6 +186,29 @@ final class VoiceController: ObservableObject {
         setPartial(stripName(current))
     }
 
+    private static let stopWatchingPhrases = ["stop watching", "stop recording", "done watching", "finish watching", "you can stop"]
+
+    private func stopsWatching(_ text: String) -> Bool {
+        let n = " " + normalize(text) + " "
+        return Self.stopWatchingPhrases.contains { n.contains(" " + $0 + " ") }
+    }
+
+    private func submitWhileWatching(_ text: String) {
+        if !PanelController.shared.isVisible { PanelController.shared.show(focus: false, captureContext: false) }
+        chime()
+        if dryRun {
+            dryHeard.append(text)
+            return
+        }
+        let st = AppState.shared
+        setPartial("")
+        lastWritten = text
+        st.input = text
+        st.submit(viaVoice: true)
+        state = .working
+        hint = "Say “stop” to cancel"
+    }
+
     private func narrate(_ text: String, you: Bool?) {
         guard text.split(separator: " ").count >= 3, !Self.isFiller(text, name: name) else { return }
         let mine = you == true || (you == nil && !VoiceID.shared.enrolled && !otherAudioPlaying(fresh: true))
@@ -747,7 +770,11 @@ final class VoiceController: ObservableObject {
         let letters = text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
         guard letters >= 2 else { return }
         if Watcher.shared.active, enrollment == nil, !addressed, !invited, nameCommand(text) == nil {
-            narrate(text, you: you)
+            if stopsWatching(text) && you != false {
+                submitWhileWatching(text)
+            } else {
+                narrate(text, you: you)
+            }
             return
         }
         if state == .standby { return }
