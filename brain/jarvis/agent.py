@@ -51,6 +51,13 @@ class Cancelled(Exception):
     pass
 
 
+def said_note(said: list[str]) -> str:
+    lines = "\n".join(f"- “{x}”" for x in said)
+    return ("\n\n<user_said_while_you_worked>\n" + lines + "\n</user_said_while_you_worked>\nThe user said this out loud while "
+            "you were working. If it changes or adds to the task, adjust what you're doing now; if it's a new request, do it after "
+            "this one; if it clearly isn't meant for you (talking to someone else), ignore it.")
+
+
 class Escalate(Exception):
     pass
 
@@ -164,6 +171,7 @@ class Agent:
         self.gui_until = 0.0
         self.gui_changed = asyncio.Event()
         self.running_tasks: dict[str, dict] = {}
+        self.heard: dict[str, list[str]] = {}
         self.cc = None
         self.oa = None
         from . import providers
@@ -207,6 +215,12 @@ class Agent:
             specs.append({"type": "web_search_20260209", "name": "web_search", "max_uses": 8})
             specs.append({"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 8})
         return specs
+
+    def interject(self, task_id: str, text: str) -> bool:
+        if task_id not in self.running_tasks or not text.strip():
+            return False
+        self.heard.setdefault(task_id, []).append(text.strip())
+        return True
 
     def cancel(self, task_id: str, reason: str = "Stopped by you") -> bool:
         ev = self.cancels.get(task_id)
@@ -601,6 +615,11 @@ class Agent:
         stats.trail.append(brief + ("" if ok else f" [{status}]"))
         stats.used(via)
         await ui.emit("step.end", step_id=step_id, status=status, summary=summary, ms=ms, ok=ok, via=via)
+        said = self.heard.pop(ctx.task_id, None)
+        if said:
+            note = said_note(said)
+            content = content + note if isinstance(content, str) else list(content) + [{"type": "text", "text": note.strip()}]
+            await ui.emit("info", text="Heard while working: " + " · ".join(f"“{x}”" for x in said))
         try:
             self.memory.step(ctx.task_id, stats.steps, (TOOLSET_NAME + "." if is_comp else "") + name, inp, summary, ok,
                              assessment.tier, decision, ms, via)
@@ -807,6 +826,7 @@ class Agent:
                 self.cancels.pop(task_id, None)
                 self.cancel_reasons.pop(task_id, None)
                 self.running_tasks.pop(task_id, None)
+                unheard = self.heard.pop(task_id, [])
                 self.release_gui(task_id)
 
             secs = time.monotonic() - stats.started
@@ -821,7 +841,7 @@ class Agent:
             if answer:
                 await ui.emit("answer" if status in ("completed", "stopped") else "error", text=answer)
             await ui.emit("done", status=status, footer=footer, steps=stats.steps, seconds=round(secs, 2), cost=stats.reported_cost,
-                          usage=stats.usage, methods=stats.methods)
+                          usage=stats.usage, methods=stats.methods, **({"unheard": unheard} if unheard else {}))
             session.recap.append({"text": text, "steps": stats.trail[-10:], "answer": answer, "status": status, "files": stats.created[-6:],
                                   "when": time.strftime("%H:%M")})
             del session.recap[:-RECAP_TURNS]

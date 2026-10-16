@@ -118,6 +118,10 @@ async def main_async() -> None:
         reason = p.get("reason") or "Stopped by you"
         return {"ok": any(a.cancel(tid, reason) for a in {id(agent()): agent(), **box.get("old", {})}.values())}
 
+    async def task_interject(p: dict) -> dict:
+        tid, text = str(p.get("task_id") or ""), str(p.get("text") or "")
+        return {"delivered": any(a.interject(tid, text) for a in {id(agent()): agent(), **box.get("old", {})}.values())}
+
     async def ping(p: dict) -> dict:
         return {"pong": True, "backend": agent().describe_backend()}
 
@@ -585,7 +589,7 @@ JSON.stringify({value: w.activeTab().execute({javascript: "1+1"})})""", timeout=
             log.exception("memory sweep failed")
 
     peer = await stdio_peer({
-        "task.run": task_run, "task.cancel": task_cancel, "brain.ping": ping, "history.list": history_list,
+        "task.run": task_run, "task.cancel": task_cancel, "task.interject": task_interject, "brain.ping": ping, "history.list": history_list,
         "history.steps": history_steps, "sessions.list": sessions_list, "tasks.running": tasks_running,
         "sessions.turns": session_turns, "memory.get": memory_get, "memory.save": memory_save, "memory.learning": memory_learning,
         "memory.learn_now": memory_learn_now,
