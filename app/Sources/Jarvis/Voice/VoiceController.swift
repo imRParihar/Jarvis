@@ -43,7 +43,7 @@ final class VoiceController: ObservableObject {
     private func isOpen(fresh: Bool, you: Bool?) -> Bool {
         if addressed { return true }
         let st = AppState.shared
-        if st.running && !invited { return false }
+        if st.running && !invited { return you == true }
         if you == true || (you == nil && invited && VoiceID.shared.enrolled) { return true }
         return !otherAudioPlaying(fresh: fresh)
     }
@@ -648,6 +648,7 @@ final class VoiceController: ObservableObject {
             return
         }
         if holding { return }
+        drainLater()
         if let d = duckDeadline, now > d, current.isEmpty { duck(false) }
         if let deadline = followUpDeadline, now > deadline, current.isEmpty, state == .listening, enrollment == nil {
             settle()
@@ -842,9 +843,7 @@ final class VoiceController: ObservableObject {
                 hint = "Stopping…"
                 return
             }
-            queued.append(text)
-            st.items.append(TimelineItem(id: UUID().uuidString, kind: .info, title: "Queued: “\(text)”"))
-            hint = "I'll do that next"
+            passOn(text)
             return
         }
         if isExactly(text, Self.dismissPhrases) {
@@ -873,10 +872,24 @@ final class VoiceController: ObservableObject {
         return words.count <= 3 && words.allSatisfy { noiseWords.contains($0) || NameMatch.isName($0, name: name) }
     }
 
-    func taskFinished(answer: String?, status: String) {
+    func taskFinished(answer: String?, status: String, unheard: [String] = []) {
+        let mine = voiceTask != nil
+        endVoiceTask()
+        queued.insert(contentsOf: unheard, at: 0)
         guard isActive || state == .idle else { return }
         if state == .idle { return }
-        let spoken = Self.speakable(answer ?? "", status: status)
+        var spoken = Self.speakable(answer ?? "", status: status)
+        if mine && !blockSaid.isEmpty { spoken = Self.remainder(of: spoken, after: blockSaid) }
+        blockSaid = ""
+        block = ""
+        if userSpeaking {
+            whenQuiet { [weak self] in self?.deliver(spoken) }
+        } else {
+            deliver(spoken)
+        }
+    }
+
+    private func deliver(_ spoken: String) {
         if let next = queued.first {
             queued.removeFirst()
             speak(spoken, thenListen: false) { [weak self] in
@@ -891,6 +904,159 @@ final class VoiceController: ObservableObject {
             return
         }
         speak(spoken, thenListen: true)
+    }
+
+    private var voiceTask: String?
+    private var voiceTasks: Set<String> = []
+    private var spokeForTask = false
+    private var lastSentence = Date.distantPast
+    private var block = ""
+    private var blockSaid = ""
+    private var nextProgress: String?
+    private var progressGen = 0
+    private var ackTimer: Timer?
+    private var later: [String] = []
+    private var ackTurn = 0
+    private static let acks = ["On it.", "Sure, one moment.", "Okay, working on it.", "Got it."]
+
+    private var userSpeaking: Bool {
+        holding || (!current.isEmpty && Date().timeIntervalSince(max(lastResult, lastVoice)) < 1.5)
+    }
+
+    func voiceTaskStarted(_ tid: String) {
+        voiceTask = tid
+        voiceTasks.insert(tid)
+        spokeForTask = false
+        lastSentence = .distantPast
+        block = ""
+        blockSaid = ""
+        nextProgress = nil
+        ackTimer?.invalidate()
+        ackTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in self?.acknowledge() }
+    }
+
+    private func endVoiceTask() {
+        if let t = voiceTask { voiceTasks.remove(t) }
+        voiceTask = nil
+        ackTimer?.invalidate()
+        ackTimer = nil
+        nextProgress = nil
+        progressGen += 1
+    }
+
+    private func acknowledge() {
+        guard voiceTask != nil, AppState.shared.running, !spokeForTask, state == .working, !userSpeaking else { return }
+        ackTurn += 1
+        sayProgress(Self.acks[ackTurn % Self.acks.count])
+    }
+
+    func taskEvent(_ type: String, _ e: JSONObject, taskID: String?) {
+        guard let tid = taskID, tid == voiceTask, isActive else { return }
+        switch type {
+        case "narration":
+            let t = e.str("text") ?? ""
+            block = e.bool("delta") == true ? block + t : t
+            if blockSaid.isEmpty, let first = Self.firstSentence(Self.plain(block)) {
+                let due = Date().timeIntervalSince(lastSentence) >= 6
+                if due {
+                    blockSaid = first
+                    lastSentence = Date()
+                    if state == .speaking { nextProgress = first } else if state == .working && !userSpeaking { sayProgress(first) }
+                }
+            }
+        case "step.start":
+            block = ""
+            blockSaid = ""
+        default:
+            break
+        }
+    }
+
+    private func sayProgress(_ text: String) {
+        progressGen += 1
+        let gen = progressGen
+        spokeForTask = true
+        state = .speaking
+        hint = engine.echoCancelling ? "Speaking… (talk to interrupt)" : "Speaking…"
+        engine.speak(text) { [weak self] _ in
+            guard let self, gen == self.progressGen, self.state == .speaking else { return }
+            self.backToWork()
+        }
+    }
+
+    private func backToWork() {
+        guard AppState.shared.running, voiceTask != nil else { return }
+        do {
+            try engine.startListening()
+        } catch {
+            state = .failed(error.localizedDescription)
+            return
+        }
+        beginListening(chime: false)
+        suppressUntil = Date().addingTimeInterval(engine.echoCancelling ? 0.35 : 0.7)
+        if let next = nextProgress {
+            nextProgress = nil
+            if !userSpeaking { sayProgress(next) }
+        }
+    }
+
+    private func passOn(_ text: String) {
+        let st = AppState.shared
+        guard let tid = st.taskID else {
+            queued.append(text)
+            return
+        }
+        BrainProcess.shared.request("task.interject", ["task_id": tid, "text": text]) { [weak self] resp in
+            let delivered = (resp["result"] as? JSONObject)?.bool("delivered") == true
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if delivered {
+                    self.hint = "Got it — telling the task"
+                    if self.state == .working && !self.userSpeaking { self.sayProgress("Got it.") }
+                } else {
+                    self.queued.append(text)
+                    st.items.append(TimelineItem(id: UUID().uuidString, kind: .info, title: "Queued: “\(text)”"))
+                    self.hint = "I'll do that next"
+                }
+            }
+        }
+    }
+
+    private func whenQuiet(_ action: @escaping () -> Void, waited: Double = 0) {
+        if !userSpeaking || waited >= 5 {
+            action()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.whenQuiet(action, waited: waited + 0.25) }
+    }
+
+    func backgroundFinished(taskID: String?, title: String, answer: String) {
+        guard let tid = taskID, voiceTasks.remove(tid) != nil, autoOn else { return }
+        let first = Self.firstSentence(Self.plain(answer)) ?? String(Self.plain(answer).prefix(160))
+        guard !first.isEmpty else { return }
+        let short = title.split(separator: " ").prefix(6).joined(separator: " ")
+        later.append("Also, “\(short)” is done. \(first)")
+    }
+
+    private func drainLater() {
+        guard !later.isEmpty, state == .listening, !userSpeaking, current.isEmpty, finalizingSince == nil, !engine.isSpeaking else { return }
+        speak(later.removeFirst(), thenListen: true)
+    }
+
+    static func firstSentence(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let m = t.range(of: #"^.{6,}?[.!?](?=\s|$)"#, options: .regularExpression) else { return nil }
+        let s = String(t[m])
+        return s.split(separator: " ").count <= 30 ? s : nil
+    }
+
+    static func remainder(of full: String, after said: String) -> String {
+        let f = full.trimmingCharacters(in: .whitespacesAndNewlines)
+        if f.hasPrefix(said) { return String(f.dropFirst(said.count)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let r = f.range(of: said), f.distance(from: f.startIndex, to: r.lowerBound) < 200 {
+            return String(f[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return f
     }
 
     private func settle() {

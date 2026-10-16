@@ -207,7 +207,10 @@ final class AppState: ObservableObject {
         lastAnswer = ""
         var params: JSONObject = ["task_id": tid, "session_id": sessionID, "text": text]
         var ctx: JSONObject = (useContext ? chip?.payload : nil) ?? [:]
-        if viaVoice { ctx["voice"] = true }
+        if viaVoice {
+            ctx["voice"] = true
+            VoiceController.shared.voiceTaskStarted(tid)
+        }
         if !ctx.isEmpty { params["context"] = ctx }
         BrainProcess.shared.request("task.run", params) { [weak self] resp in
             if let err = resp["error"] as? JSONObject {
@@ -347,6 +350,7 @@ final class AppState: ObservableObject {
         if sid != sessionID, var p = parked[sid] {
             Self.apply(e, to: &p)
             if type == "done" {
+                VoiceController.shared.backgroundFinished(taskID: tid, title: p.title, answer: p.lastAnswer)
                 p.unread = true
                 Notifier.shared.post(title: "Jarvis finished: \(p.title)", body: VoiceController.plain(p.lastAnswer), sessionID: sid)
                 if let t = tid { taskSession.removeValue(forKey: t) }
@@ -361,6 +365,7 @@ final class AppState: ObservableObject {
         var s = snapshot()
         Self.apply(e, to: &s)
         load(s)
+        if type == "narration" || type == "step.start" { VoiceController.shared.taskEvent(type, e, taskID: tid) }
         switch type {
         case "step.start":
             Driving.setLabel(e.str("title") ?? "")
@@ -371,7 +376,8 @@ final class AppState: ObservableObject {
             if !anyRunning { Driving.end() }
             PanelController.shared.restoreAfterTask()
             StatusBar.shared.update()
-            VoiceController.shared.taskFinished(answer: lastAnswer, status: e.str("status") ?? "completed")
+            VoiceController.shared.taskFinished(answer: lastAnswer, status: e.str("status") ?? "completed",
+                                                unheard: e["unheard"] as? [String] ?? [])
             if !PanelController.shared.isVisible {
                 Notifier.shared.post(title: "Jarvis finished: \(snapshot().title)", body: VoiceController.plain(lastAnswer), sessionID: sessionID)
             }

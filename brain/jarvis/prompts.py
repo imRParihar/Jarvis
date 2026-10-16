@@ -119,7 +119,9 @@ def user_turn(text: str, context: dict | None) -> str:
         lines.append("mode: voice — the user said this out loud (it was transcribed on-device, so expect small recognition errors) "
                      "and your final reply will be read aloud. Reply in one or two short, natural spoken sentences: no markdown, "
                      "no lists, no code, no URLs, no file paths unless essential. If there's a lot to report, say the gist and "
-                     "mention the details are on screen.")
+                     "mention the details are on screen. Text you write before a tool call is also spoken, as progress: before your "
+                     "first tool call, say in one short sentence what you're about to do (e.g. “Checking your calendar.”); after that "
+                     "keep in-between remarks rare and under ten words, and put the result first in your final reply.")
     recap = ctx.get("recap")
     head = ("<recent_conversation note=\"what happened earlier in this conversation; [ref] numbers from earlier page reads are "
             "stale, so read the page again before clicking\">\n" + recap + "\n</recent_conversation>\n\n") if recap else ""

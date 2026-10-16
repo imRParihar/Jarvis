@@ -150,6 +150,7 @@ On top of the tiers:
   - Asleep (standby while other audio plays, while watching, or with *Always listen*): the name wakes it, and with voice ID only in your voice.
   - Holding ⌥Space always counts. With voice ID, other voices can't interrupt Jarvis while it speaks.
   - While other audio plays, a command ends at the recognizer's first sentence break, so later speech doesn't run into it.
+- **Two speeds:** a spoken request gets a short “On it.” about a second in, so you know it heard; the model's own one-line remarks before tool calls (“Checking your calendar.”) are spoken as progress, at most every six seconds; and the answer's first sentence is spoken as soon as it's written, the rest when the task ends. Jarvis never starts speaking while you are, and a result that's ready while you talk waits for the pause. While a task runs, what you say in your own voice (voice ID) or after its name goes to that task (`task.interject`): the brain adds it to the next tool result as “the user said this while you worked”, so the model can change course, add it, or ignore side talk; anything said after its last step comes back with `done` and runs next. “Stop” still cancels. Tasks you started by voice that finish in the background are mentioned at the next pause.
 - **Ducking:** while you hold ⌥Space or right after the name wakes it, other apps' audio is turned down through the voice-processing unit, and restored once the command is captured.
 
 ## Background work
