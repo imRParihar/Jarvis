@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -75,5 +76,13 @@ def clip(text: str, head: int = 4000, tail: int = 6000) -> str:
     return text[:head] + f"\n… [{len(text) - head - tail} chars omitted] …\n" + text[-tail:]
 
 
+FENCES = re.compile(r"<(\s*/?\s*)(untrusted_content|user_said_while_you_worked)", re.I)
+
+
+def defang(text: str) -> str:
+    return FENCES.sub(lambda m: "‹" + m.group(1) + m.group(2), text)
+
+
 def untrusted(text: str, source: str) -> str:
-    return f'<untrusted_content source="{source}">\n{text}\n</untrusted_content>'
+    src = re.sub(r'["<>\r\n]', "", str(source))[:300]
+    return f'<untrusted_content source="{src}">\n{defang(str(text))}\n</untrusted_content>'

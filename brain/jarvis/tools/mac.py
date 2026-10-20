@@ -20,6 +20,10 @@ SCRIPTED_ELSEWHERE = {"com.google.Chrome", "com.google.Chrome.canary", "com.brav
                       "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "io.alacritty", "com.github.wez.wezterm"}
 
 
+def as_text(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
+
+
 class AppsTool(Tool):
     name = "apps"
     description = (
@@ -254,6 +258,8 @@ class SystemTool(Tool):
             return ToolOutput(await self._osa(ctx, SYSTEM_SCRIPTS["status"]))
         if a == "clipboard_get":
             r = await h.call("clipboard.get")
+            if r.get("concealed"):
+                return ToolOutput("The clipboard holds a password or other concealed item, so Jarvis doesn't read it.", "concealed")
             files = r.get("files")
             text = r.get("text", "")
             body = (f"files: {files}\n" if files else "") + clip(text)
@@ -262,8 +268,8 @@ class SystemTool(Tool):
             await h.call("clipboard.set", text=inp.get("text", ""))
             return ToolOutput("copied to clipboard")
         if a == "notify":
-            title = (inp.get("title") or "Jarvis").replace('"', "'")
-            msg = (inp.get("message") or inp.get("text") or "").replace('"', "'")
+            title = as_text(str(inp.get("title") or "Jarvis"))
+            msg = as_text(str(inp.get("message") or inp.get("text") or ""))
             await self._osa(ctx, f'display notification "{msg}" with title "{title}"')
             return ToolOutput("notified")
         if a == "shortcuts_list":

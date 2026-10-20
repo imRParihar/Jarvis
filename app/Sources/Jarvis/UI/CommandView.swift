@@ -417,11 +417,11 @@ struct CommandView: View {
                 Button("Deny") { a.reply("deny") }
                     .keyboardShortcut(.cancelAction)
                 if a.allowTask {
-                    Button("Allow rest of task") { a.reply("task") }
+                    Button("Allow rest of task") { ApprovalGate.approve(a, decision: "task") }
                         .help("Approve this and every similar change for the rest of this task. Sending, posting, buying and signing in still ask.")
                 }
                 if a.allowAlways {
-                    Button("Always allow") { a.reply("always") }
+                    Button("Always allow") { ApprovalGate.approve(a, decision: "always") }
                 }
                 Button(ApprovalGate.needsAuth(a) ? "Approve with Touch ID" : "Approve") { ApprovalGate.approve(a) }
                     .keyboardShortcut(.defaultAction)

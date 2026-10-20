@@ -12,7 +12,20 @@ enum ApprovalGate {
         touchIDForHighRisk && a.touchID
     }
 
+    static func confirmOwner(_ reason: String, _ done: @escaping (Bool) -> Void) {
+        let ctx = LAContext()
+        ctx.localizedCancelTitle = "Keep it as it is"
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    static func armed(_ a: ApprovalRequest) -> Bool {
+        Date().timeIntervalSince(a.shown) >= 0.8
+    }
+
     static func approve(_ a: ApprovalRequest, decision: String = "approve") {
+        guard armed(a) else { return }
         guard needsAuth(a) else {
             a.reply(decision)
             return

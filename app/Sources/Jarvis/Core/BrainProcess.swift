@@ -187,20 +187,22 @@ final class BrainProcess {
         let state = AppState.shared
         switch method {
         case "ui.approve":
-            state.focusTask(params.str("task_id"))
-            state.approval = ApprovalRequest(
-                id: "\(id)",
+            let key = "\(id)"
+            state.ask(ApprovalRequest(
+                id: key,
                 title: params.str("title") ?? "Allow this action?",
                 detail: params.str("detail") ?? "",
                 risk: params.str("risk") ?? "",
                 allowAlways: params.bool("allow_always") ?? false,
                 touchID: params.bool("touch_id") ?? false,
                 allowTask: params.bool("allow_task") ?? false,
+                taskID: params.str("task_id"),
                 reply: { [weak self] decision in
                     self?.respond(id: id, result: ["decision": decision])
-                    DispatchQueue.main.async { AppState.shared.approval = nil }
+                    DispatchQueue.main.async { AppState.shared.answered(key) }
                 }
-            )
+            ))
+            guard state.approval?.id == key else { break }
             PanelController.shared.show(focus: !VoiceController.shared.isActive, captureContext: false)
             if VoiceController.shared.isActive {
                 VoiceController.shared.approvalRequested(title: params.str("title") ?? "Allow this action?")

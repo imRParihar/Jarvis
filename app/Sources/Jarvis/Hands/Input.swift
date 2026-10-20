@@ -194,14 +194,24 @@ enum Input {
 
     static func paste(_ text: String) {
         let pb = NSPasteboard.general
-        let saved = pb.string(forType: .string)
+        let secret = pb.types?.contains(Clipboard.concealed) == true
+        let saved: [NSPasteboardItem] = secret ? [] : (pb.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for t in item.types {
+                if let d = item.data(forType: t) { copy.setData(d, forType: t) }
+            }
+            return copy
+        }
         pb.clearContents()
-        pb.setString(text, forType: .string)
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data(), forType: Clipboard.transient)
+        pb.writeObjects([item])
         usleep(60_000)
         try? key("cmd+v")
         usleep(250_000)
         pb.clearContents()
-        if let saved { pb.setString(saved, forType: .string) }
+        if !saved.isEmpty { pb.writeObjects(saved) }
     }
 }
 

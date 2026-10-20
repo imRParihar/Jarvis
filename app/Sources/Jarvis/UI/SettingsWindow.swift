@@ -364,8 +364,11 @@ struct SettingsView: View {
             LabeledContent("Shortcut", value: "\(StatusBar.shared.hotkeyLabel) — tap to open, hold to talk")
             Section("Security") {
                 Picker("Protection level", selection: Binding(get: { securityLevel }, set: { v in
-                    securityLevel = v
-                    setSetting("security_level", v)
+                    let apply = {
+                        securityLevel = v
+                        setSetting("security_level", v)
+                    }
+                    if v == "strict" || v == securityLevel { apply() } else { ApprovalGate.confirmOwner("lower Jarvis's protection level") { if $0 { apply() } } }
                 })) {
                     Text("Standard").tag("standard")
                     Text("Strict").tag("strict")
@@ -376,15 +379,21 @@ struct SettingsView: View {
                      : "Standard: fewer prompts. Only web pages, connected services and downloaded files count as untrusted. Sending, posting, buying and signing in still ask every time. Jarvis never types passwords, hides secrets from the model, and other apps can't control it.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Require Touch ID for high-risk actions (Strict level)", isOn: Binding(get: { touchID }, set: { on in
-                    UserDefaults.standard.set(on, forKey: "touchIDForHighRisk")
-                    touchID = on
+                    let apply = {
+                        UserDefaults.standard.set(on, forKey: "touchIDForHighRisk")
+                        touchID = on
+                    }
+                    if on { apply() } else { ApprovalGate.confirmOwner("stop asking for Touch ID on high-risk actions") { if $0 { apply() } } }
                 }))
                 .disabled(securityLevel != "strict")
                 Toggle("Developer access: let other programs on this Mac control Jarvis", isOn: Binding(get: { devAccess }, set: { on in
-                    HandsServer.current?.setDeveloperAccess(on)
-                    devAccess = HandsServer.developerAccess
+                    let apply = {
+                        HandsServer.current?.setDeveloperAccess(on)
+                        devAccess = HandsServer.developerAccess
+                    }
+                    if !on { apply() } else { ApprovalGate.confirmOwner("let other programs on this Mac control Jarvis") { if $0 { apply() } } }
                 }))
-                Text("Leave developer access off unless you're testing or building Jarvis. When it's on, any program running as you can drive Jarvis with all of its permissions.")
+                Text("Leave developer access off unless you're testing or building Jarvis. When it's on, any program running as you can drive Jarvis with all of its permissions. It turns itself off when Jarvis quits.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Run shell commands in a sandbox", isOn: Binding(get: { shellSandbox || securityLevel == "strict" }, set: { on in
                     shellSandbox = on

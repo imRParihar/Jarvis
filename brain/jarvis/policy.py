@@ -19,6 +19,7 @@ class Assessment:
     tier: int
     reason: str = ""
     always_key: str | None = None
+    ask_each: bool = False
 
     @property
     def needs_approval(self) -> bool:
@@ -66,16 +67,38 @@ DEV_RUN = {"run", "test", "start", "dev", "build", "exec", "lint"}
 SEGMENT_SPLIT = re.compile(r"\|\||&&|;|\||\n|(?<![<>])&(?![>&])")
 
 
+WRAPPERS = {"time", "nohup", "exec", "command", "builtin", "noglob", "env", "nice", "timeout", "gtimeout", "caffeinate", "arch",
+            "stdbuf", "unbuffer", "chronic", "watch"}
+WRAPPER_VALUE_FLAGS = {"env": {"-u", "-P"}, "nice": {"-n"}, "timeout": {"-s", "-k"}, "gtimeout": {"-s", "-k"}, "caffeinate": {"-t", "-w"},
+                       "watch": {"-n", "-d"}, "stdbuf": {"-i", "-o", "-e"}}
+ASSIGNMENT_WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
 def _tokens(segment: str) -> list[str]:
     try:
         toks = shlex.split(segment, comments=True)
     except ValueError:
         toks = segment.split()
-    while toks and ("=" in toks[0] and not toks[0].startswith("=") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0])):
+    while toks and ASSIGNMENT_WORD.match(toks[0]):
         toks = toks[1:]
-    while toks and toks[0] in ("time", "nohup", "exec", "command", "builtin", "noglob", "env"):
+    while toks and os.path.basename(toks[0]) in WRAPPERS:
+        wrapper = os.path.basename(toks[0])
         toks = toks[1:]
+        while toks and (toks[0].startswith("-") or ASSIGNMENT_WORD.match(toks[0]) or re.fullmatch(r"\d+(\.\d+)?[smhd]?", toks[0])):
+            flag = toks[0]
+            toks = toks[1:]
+            if wrapper == "env" and flag.startswith(("-S", "--split-string")):
+                return ["__SUB__"]
+            if flag in WRAPPER_VALUE_FLAGS.get(wrapper, ()) and toks:
+                toks = toks[1:]
     return toks
+
+
+COMPUTED_NAME = re.compile(r"[$`*?]|__SUB__")
+
+
+def _computed(word: str) -> bool:
+    return bool(COMPUTED_NAME.search(word)) or ("[" in word and word != "[")
 
 
 XARGS_WITH_VALUE = {"-I", "-n", "-P", "-L", "-s", "-E", "-d", "-J", "-R", "-S"}
@@ -93,9 +116,17 @@ def _segment_tier(segment: str, strict: bool = False) -> tuple[int, str]:
     toks = _tokens(segment)
     if not toks:
         return READ, ""
+    if _computed(toks[0]):
+        return DESTRUCTIVE, "the command's name is only worked out when it runs"
     cmd = os.path.basename(toks[0])
     args = toks[1:]
     joined = " ".join(args)
+    if cmd == "defaults" and args[:1] and args[0] in ("write", "delete", "import", "rename") and any(SELF_DOMAIN.search(a) for a in args):
+        return FORBIDDEN, "that changes Jarvis's own settings — change them in Jarvis's Settings"
+    if SELF_PREFS.search(segment) and cmd not in SHELL_READ:
+        return FORBIDDEN, "that changes Jarvis's own settings — change them in Jarvis's Settings"
+    if cmd in ("awk", "gawk", "nawk") and re.search(r"system\s*\(|\|\s*getline|print[^;}]*\|\s*\"", joined):
+        return DESTRUCTIVE, "the awk program runs commands"
     if cmd == "xargs" and not strict:
         i = 0
         while i < len(args) and args[i].startswith("-"):
@@ -208,6 +239,29 @@ def _segment_tier(segment: str, strict: bool = False) -> tuple[int, str]:
     if cmd.startswith("./") or cmd.startswith("/"):
         return (DESTRUCTIVE, "runs a local program") if strict else (REVERSIBLE, "")
     return (DESTRUCTIVE, f"unrecognized command `{cmd}`") if strict else (REVERSIBLE, "")
+
+
+SELF_DOMAIN = re.compile(r"^ai\.jarvis\.app$|Preferences/ai\.jarvis\.app(\.plist)?$")
+SELF_PREFS = re.compile(r"Preferences/ai\.jarvis\.app\.plist")
+NO_ALWAYS = {"rm", "rmdir", "shred", "srm", "truncate", "unlink", "find", "dd"}
+INTERPRETERS = {"python", "python3", "node", "ruby", "perl", "php", "deno", "bun", "npx", "uv", "uvx", "make", "pytest", "swift",
+                "go", "cargo", "java", "mvn", "gradle", "osascript", "sh", "bash", "zsh", "fish", "eval", "source", ".", "xargs"}
+KNOWN = SHELL_READ | SHELL_REVERSIBLE | SHELL_DESTRUCTIVE | SHELL_FORBIDDEN | {"sed", "perl", "nc", "ncat", "netcat", "socat", "telnet"}
+
+
+def runs_code(command: str) -> bool:
+    for seg in _segments(_strip_heredocs(command.strip())):
+        toks = _tokens(seg)
+        if not toks:
+            continue
+        if _computed(toks[0]):
+            return True
+        cmd = os.path.basename(toks[0])
+        if cmd in INTERPRETERS or cmd not in KNOWN:
+            return True
+        if cmd in ("awk", "gawk", "nawk") and re.search(r"system\s*\(|getline", " ".join(toks[1:])):
+            return True
+    return False
 
 
 SELF_KILL = re.compile(r"\b(kill|pkill|killall|osascript)\b.*\bjarvis\b|\bjarvis\.app\b.*\b(kill|quit)\b|jarvis\.server|mcp_proxy", re.I)
@@ -370,7 +424,8 @@ def assess_shell(command: str, strict: bool = False, cwd: str | None = None) -> 
     if secret and tier < FORBIDDEN:
         return Assessment(EXTERNAL, "; ".join(dict.fromkeys(reasons + [f"touches {secret}"])))
     first = _tokens(segments[0]) if segments else []
-    key = "shell:" + " ".join(first[:2]) if first else None
+    single = len(segments) == 1 and not re.search(r"\$\(|`", cmd)
+    key = "shell:" + " ".join(first[:2]) if first and single and os.path.basename(first[0]) not in NO_ALWAYS else None
     return Assessment(tier, "; ".join(dict.fromkeys(reasons)), key if tier == DESTRUCTIVE else None)
 
 
@@ -493,6 +548,9 @@ def assess_browser(action: str, inp: dict, info: dict) -> Assessment:
 
 TAINT_NOTE = ("Earlier in this task Jarvis read content it doesn't trust ({source}), so anything that could send data off this Mac "
               "needs your OK")
+KEEP_NOTE = ("Earlier in this task Jarvis read content it doesn't trust ({source}), so anything Jarvis would keep and act on later "
+             "needs your OK")
+DURABLE = {"memory": ("remember", "forget"), "skill": ("save", "learn"), "teach": ("start", "save")}
 
 
 def assess_file_paths(paths: list[str], writing: bool = False) -> str | None:
@@ -506,8 +564,14 @@ def assess_file_paths(paths: list[str], writing: bool = False) -> str | None:
 def escalate_for_taint(tool: str, inp: dict, a: Assessment, source: str, strict: bool = False) -> Assessment:
     note = TAINT_NOTE.format(source=source or "a web page, file or app")
     action = inp.get("action")
+    if a.tier < FORBIDDEN and (tool == "routine" and action in ("create", "update") or action in DURABLE.get(tool, ())):
+        keep = KEEP_NOTE.format(source=source or "a web page, file or app")
+        tier = EXTERNAL if tool == "routine" else max(a.tier, DESTRUCTIVE)
+        return Assessment(max(a.tier, tier), (a.reason + "; " if a.reason else "") + keep, None, ask_each=True)
     outward = False
-    if tool == "shell" and (network_command(str(inp.get("command") or "")) or inp.get("network")):
+    if tool == "shell" and (network_command(str(inp.get("command") or "")) or inp.get("network") or runs_code(str(inp.get("command") or ""))):
+        outward = True
+    elif tool == "delegate_code":
         outward = True
     elif tool == "applescript" and APPLESCRIPT_OUTWARD.search(str(inp.get("source") or "")):
         outward = True
@@ -518,5 +582,5 @@ def escalate_for_taint(tool: str, inp: dict, a: Assessment, source: str, strict:
     if outward and a.tier < FORBIDDEN:
         return Assessment(max(a.tier, EXTERNAL), (a.reason + "; " if a.reason else "") + note)
     if a.tier in (DESTRUCTIVE, EXTERNAL):
-        return Assessment(a.tier, (a.reason + "; " if a.reason else "") + note, None if strict else a.always_key)
+        return Assessment(a.tier, (a.reason + "; " if a.reason else "") + note, None if strict else a.always_key, a.ask_each)
     return a

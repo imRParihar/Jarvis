@@ -10,6 +10,7 @@ import httpx2 as httpx
 
 from .config import Config
 from .llm import api_key as anthropic_key
+from .security import keychain_set
 
 
 @dataclass(frozen=True)
@@ -75,9 +76,7 @@ def set_key(provider_id: str, key: str) -> bool:
     if not key.strip():
         subprocess.run(["/usr/bin/security", "delete-generic-password", "-s", svc], capture_output=True, timeout=5)
         return True
-    out = subprocess.run(["/usr/bin/security", "add-generic-password", "-U", "-a", os.environ.get("USER", "jarvis"), "-s", svc,
-                          "-w", key.strip()], capture_output=True, timeout=5)
-    return out.returncode == 0
+    return keychain_set(svc, key)
 
 
 @dataclass

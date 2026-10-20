@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import glob
+import itertools
 import os
 import re
 import shlex
+import subprocess
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse
 
 HOME = str(Path.home())
+REAL_HOME = os.path.realpath(HOME)
 
 SENSITIVE_PLACES = [
     (".ssh", "SSH keys"),
@@ -21,10 +25,12 @@ SENSITIVE_PLACES = [
     (".pypirc", "PyPI tokens"),
     (".git-credentials", "Git credentials"),
     (".config/gh", "GitHub CLI tokens"),
+    (".claude.json", "Claude Code's settings and connector sign-ins"),
     ("Library/Keychains", "the Keychain"),
     ("Library/Cookies", "browser cookies"),
     ("Library/Containers/com.apple.Safari/Data/Library/Cookies", "Safari cookies"),
     ("Library/Application Support/Jarvis/oauth", "Jarvis's connector sign-ins"),
+    ("Library/Application Support/Jarvis/connectors.json", "Jarvis's connector settings"),
     ("Library/Application Support/Jarvis/hands.token", "Jarvis's control token"),
 ]
 BROWSER_SECRET_FILES = {"Cookies", "Login Data", "Login Data For Account", "Web Data", "logins.json", "key4.db", "cookies.sqlite",
@@ -33,7 +39,7 @@ BROWSER_DIRS = re.compile(r"Google/Chrome|BraveSoftware|Microsoft Edge|company\.
 PASSWORD_MANAGERS = re.compile(r"1password|agilebits|bitwarden|dashlane|lastpass|keepass|enpass", re.I)
 SECRET_FILE = re.compile(
     r"(^|/)(\.env(\.(?!example$|sample$|template$|dist$)[\w.-]+)?|id_(rsa|dsa|ecdsa|ed25519)|[^/]+\.(pem|key|p12|pfx|keystore|jks|ppk)"
-    r"|credentials(\.json)?|secrets?\.(json|ya?ml|toml|env))$", re.I)
+    r"|credentials(\.json)?|application_default_credentials\.json|secrets?\.(json|ya?ml|toml|env))$", re.I)
 NAMES_ONLY = {"ls", "stat", "file", "du", "test", "[", "basename", "dirname", "realpath", "readlink", "mdls"}
 
 
@@ -43,12 +49,42 @@ def _expand(path: str) -> str:
     return os.path.normpath(p) if p else p
 
 
+def _forms(path: str) -> list[str]:
+    p = _expand(path)
+    out = [p]
+    try:
+        real = os.path.realpath(p)
+    except (OSError, ValueError):
+        real = p
+    if real != p:
+        out.append(real)
+    if any(c in p for c in "*?["):
+        out += [os.path.realpath(g) for g in itertools.islice(glob.iglob(p), 50)]
+    return out
+
+
+def _home_rel(p: str) -> str | None:
+    for h in (HOME, REAL_HOME):
+        if p == h:
+            return ""
+        if p.startswith(h + "/"):
+            return p[len(h) + 1:]
+    return None
+
+
 def sensitive_reason(path: str) -> str | None:
     if not path or not path.strip():
         return None
-    p = _expand(path)
-    if p.startswith(HOME + "/") or p == HOME:
-        rel = p[len(HOME) + 1:]
+    for p in _forms(path):
+        why = _sensitive(p)
+        if why:
+            return why
+    return None
+
+
+def _sensitive(p: str) -> str | None:
+    rel = _home_rel(p)
+    if rel is not None:
         for prefix, what in SENSITIVE_PLACES:
             if rel == prefix or rel.startswith(prefix + "/"):
                 return what
@@ -117,7 +153,8 @@ PROTECTED_WRITES = [
     ("Library/LaunchAgents", "login items (programs that start automatically)"),
     (".zshrc", "a shell startup file"), (".zprofile", "a shell startup file"), (".zshenv", "a shell startup file"),
     (".zlogin", "a shell startup file"), (".bashrc", "a shell startup file"), (".bash_profile", "a shell startup file"),
-    (".profile", "a shell startup file"), (".gitconfig", "Git settings"),
+    (".profile", "a shell startup file"), (".gitconfig", "Git settings"), (".config/git", "Git settings"),
+    (".local/bin", "programs on your PATH"), ("Library/Preferences/ai.jarvis.app.plist", "Jarvis's settings"),
     ("Library/Application Support/Jarvis", "Jarvis's own data"),
 ]
 
@@ -125,14 +162,14 @@ PROTECTED_WRITES = [
 def protected_write_reason(path: str) -> str | None:
     if not path or not path.strip():
         return None
-    p = _expand(path)
-    if p.startswith(("/Library/LaunchAgents", "/Library/LaunchDaemons")):
-        return "system login items"
-    if p.startswith(HOME + "/"):
-        rel = p[len(HOME) + 1:]
-        for prefix, what in PROTECTED_WRITES:
-            if rel == prefix or rel.startswith(prefix + "/"):
-                return what
+    for p in _forms(path):
+        if p.startswith(("/Library/LaunchAgents", "/Library/LaunchDaemons")):
+            return "system login items"
+        rel = _home_rel(p)
+        if rel:
+            for prefix, what in PROTECTED_WRITES:
+                if rel == prefix or rel.startswith(prefix + "/"):
+                    return what
     return sensitive_reason(path)
 
 
@@ -158,13 +195,18 @@ PATTERNS = [
     re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
     re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bxai-[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bhf_[A-Za-z0-9]{30,}\b"),
+    re.compile(r"\bnpm_[A-Za-z0-9]{30,}\b"),
+    re.compile(r"\bpypi-[A-Za-z0-9_-]{40,}\b"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
     re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._~+/=-]{20,}"),
     re.compile(r"(?<=://)[^/\s:@]{1,64}:[^/\s@]{3,}(?=@)"),
 ]
 ASSIGNMENT = re.compile(
     r"(?i)\b([A-Za-z0-9_.-]*(?:secret|token|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]*)"
-    r"(\s*[=:]\s*)([\"']?)([^\s\"'<>]{8,})")
+    r"([\"']?\s*[=:]\s*)([\"']?)([^\s\"'<>,}]{8,})")
 
 
 CODE_LIKE = re.compile(r"[()\[\]{}$]")
@@ -215,3 +257,19 @@ def has_untrusted(content) -> bool:
     if isinstance(content, list):
         return any(isinstance(b, dict) and "<untrusted_content" in str(b.get("text", "")) for b in content)
     return False
+
+
+def _kc(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def keychain_set(service: str, secret: str) -> bool:
+    secret = secret.strip()
+    if not secret or "\n" in secret or "\r" in secret:
+        return False
+    line = f"add-generic-password -U -a {_kc(os.environ.get('USER', 'jarvis'))} -s {_kc(service)} -w {_kc(secret)}\n"
+    try:
+        out = subprocess.run(["/usr/bin/security", "-i"], input=line, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.returncode == 0 and not out.stderr.strip()

@@ -33,7 +33,7 @@ def home() -> Path:
 def ensure_model(folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / MODEL
-    if path.exists() and path.stat().st_size > 0:
+    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == SHA256:
         return path
     part = path.with_suffix(".part")
     urllib.request.urlretrieve(URL, part)

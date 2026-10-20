@@ -73,6 +73,15 @@ class FakeHands:
         raise AssertionError(f"unexpected hands call {method}")
 
 
+class ClickHands(FakeHands):
+    async def call(self, method, _timeout=60, **p):
+        if method in ("screen.info", "permissions.status"):
+            return await super().call(method, _timeout, **p)
+        if method == "ax.element_at":
+            return {"found": True, "chain": [{"role": "button", "label": "Send"}], "app": "Mail"}
+        return {"ok": True}
+
+
 class RecUI:
     def __init__(self, decision="approve"):
         self.events = []
@@ -159,16 +168,28 @@ class AgentLoop(unittest.TestCase):
         self.assertEqual(ui.approvals, [])
         self.assertIn("Blocked by Jarvis policy", agent.sessions["s1"].messages[2]["content"][0]["content"][0]["text"])
 
-    def test_confirm_grants_one_pass(self):
+    def test_confirm_grants_one_screen_click(self):
         self.cfg.fast_path = False
         client = FakeClient([
-            message([tool("confirm", {"action": "Kill process 1"}, "c1")], "tool_use"),
-            message([tool("shell", {"command": "rm /tmp/jarvis-nonexistent-a"}, "k1")], "tool_use"),
-            message([tool("shell", {"command": "rm /tmp/jarvis-nonexistent-b"}, "k2")], "tool_use"),
+            message([tool("confirm", {"action": "Send the email"}, "c1")], "tool_use"),
+            message([tool("left_click", {"coordinate": [100, 100]}, "k1")], "tool_use"),
+            message([tool("left_click", {"coordinate": [100, 100]}, "k2")], "tool_use"),
             message([text("done")]),
         ])
         ui = RecUI()
-        self.run_task(client, "stop it", ui)
+        agent = Agent(self.cfg, ClickHands(), self.mem, client)
+        asyncio.run(agent.run_task("t1", "s1", "send it", None, ui))
+        self.assertEqual(ui.approvals, ["Send the email?", "Click “Send in Mail”?"])
+
+    def test_confirm_pass_never_covers_shell(self):
+        self.cfg.fast_path = False
+        client = FakeClient([
+            message([tool("confirm", {"action": "Close the banner"}, "c1")], "tool_use"),
+            message([tool("shell", {"command": "rm /tmp/jarvis-nonexistent-a"}, "k1")], "tool_use"),
+            message([text("done")]),
+        ])
+        ui = RecUI()
+        self.run_task(client, "tidy up", ui)
         self.assertEqual(len(ui.approvals), 2)
 
     def test_gui_lease_serializes_screen_use(self):

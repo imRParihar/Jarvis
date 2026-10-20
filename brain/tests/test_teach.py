@@ -71,19 +71,19 @@ class BuildStepsTests(unittest.TestCase):
 
 class CopyAndLabelTests(unittest.TestCase):
     def test_copied_value_becomes_a_read_step_used_later(self):
-        ip = {"role": "AXStaticText", "text": "10.0.10.49", "near": "Private IP address", "path": ["AXGroup:Properties"]}
+        ip = {"role": "AXStaticText", "text": "10.0.0.49", "near": "Private IP address", "path": ["AXGroup:Properties"]}
         events = [
             {"kind": "app", "app": CHROME},
             click(CHROME, "AXLink", "x9dev-demo", url="https://cloud.example.com/x"),
             {"kind": "click", "app": CHROME, "target": ip}, {"kind": "click", "app": CHROME, "target": ip},
             {"kind": "key", "app": CHROME, "combo": "cmd+c"},
-            {"kind": "clipboard", "app": CHROME, "text": "10.0.10.49"},
+            {"kind": "clipboard", "app": CHROME, "text": "10.0.0.49"},
             click(CHROME, "AXButton", "New Tab"),
             {"kind": "type", "app": CHROME, "target": {"role": "AXTextField", "label": "Address and search bar"}, "text": "ci.local"},
             {"kind": "key", "app": CHROME, "combo": "return"},
             {"kind": "click", "app": CHROME, "target": {"role": "AXTextField", "near": "GIT_BRANCH"}, "url": "https://ci.local/b"},
             {"kind": "click", "app": CHROME, "target": {"role": "AXTextField", "near": "CLIENT_IP"}},
-            {"kind": "type", "app": CHROME, "target": {"role": "AXTextField", "near": "CLIENT_IP"}, "text": "10.0.10.49"},
+            {"kind": "type", "app": CHROME, "target": {"role": "AXTextField", "near": "CLIENT_IP"}, "text": "10.0.0.49"},
             {"kind": "type", "app": CHROME, "target": {"role": "AXTextField", "near": "GIT_BRANCH"}, "text": "main"},
             {"kind": "click", "app": CHROME, "target": {"role": "AXGroup", "subrole": "AXEmptyGroup"}},
         ]
@@ -92,7 +92,7 @@ class CopyAndLabelTests(unittest.TestCase):
         read = steps[3]
         self.assertEqual(read["var"], "private_ip_address")
         self.assertNotIn("text", read["target"])
-        self.assertEqual(describe(read), "Read the value next to “Private IP address” (10.0.10.49 in the demo) in Google Chrome into {private_ip_address}")
+        self.assertEqual(describe(read), "Read the value next to “Private IP address” (10.0.0.49 in the demo) in Google Chrome into {private_ip_address}")
         self.assertEqual(steps[5]["text"], "{private_ip_address}")
         self.assertEqual(describe(steps[6]), "Type “main” into field next to “GIT_BRANCH”")
         self.assertEqual(produced(steps), ["private_ip_address"])
@@ -124,20 +124,20 @@ class CopyAndLabelTests(unittest.TestCase):
 
     def test_copy_uses_the_element_that_shows_the_copied_text(self):
         row = {"role": "AXGroup", "text": "Private IP address", "near": "Public IP address (IPv6)", "page": "https://portal/vm"}
-        source = {"role": "AXStaticText", "text": "10.0.10.15", "near": "Private IP address", "page": "https://portal/vm"}
+        source = {"role": "AXStaticText", "text": "10.0.0.15", "near": "Private IP address", "page": "https://portal/vm"}
         events = [
             {"kind": "click", "app": CHROME, "target": {"role": "AXLink", "label": "x9dev-10", "page": "https://portal/list"}},
             {"kind": "click", "app": CHROME, "target": row},
             {"kind": "click", "app": CHROME, "target": row, "count": 3},
             {"kind": "key", "app": CHROME, "combo": "cmd+c"},
-            {"kind": "clipboard", "app": CHROME, "text": "10.0.10.15", "source": source},
+            {"kind": "clipboard", "app": CHROME, "text": "10.0.0.15", "source": source},
             {"kind": "click", "app": CHROME, "target": {"role": "AXButton", "label": "Copy to clipboard", "page": "https://portal/vm"}},
             {"kind": "clipboard", "app": CHROME, "text": "dev-env-rg", "source": {"role": "AXLink", "label": "dev-env-rg", "near": "Resource group"}},
-            {"kind": "type", "app": CHROME, "target": {"role": "AXTextField", "label": "Filter", "page": "https://ci/job"}, "text": "10.0.10.15"},
+            {"kind": "type", "app": CHROME, "target": {"role": "AXTextField", "label": "Filter", "page": "https://ci/job"}, "text": "10.0.0.15"},
         ]
         steps = build_steps(events)
         self.assertEqual([s["kind"] for s in steps], ["app", "open_url", "click", "read", "read", "open_url", "type"])
-        self.assertEqual(describe(steps[3]), "Read the value next to “Private IP address” (10.0.10.15 in the demo) in Google Chrome into {private_ip_address}")
+        self.assertEqual(describe(steps[3]), "Read the value next to “Private IP address” (10.0.0.15 in the demo) in Google Chrome into {private_ip_address}")
         self.assertEqual(steps[4]["var"], "resource_group")
         self.assertNotIn("label", steps[4]["target"])
         self.assertEqual(steps[6]["text"], "{private_ip_address}")
