@@ -40,6 +40,7 @@ CONTEXT_EDITS = {
 }
 COMPUTER_MEMBERS = set(COMPUTER_ICONS)
 FAST_MAX_TURNS = 5
+CONFIRMABLE = {"ui", "browser"}
 
 
 RECAP_TURNS = 6
@@ -543,15 +544,18 @@ class Agent:
         status, summary, content, ok = "ok", "", "", True
         external = False
         guarded = ctx.tainted and strict
+        confirmed = False
+        if session.confirm_pass and name != "confirm" and assessment.needs_approval and not assessment.forbidden:
+            session.confirm_pass = False
+            confirmed = is_comp or name in CONFIRMABLE
 
         if assessment.forbidden:
             decision, status, ok = "blocked", "denied", False
             content = f"Blocked by Jarvis policy: {assessment.reason}. Don't try to work around this; tell the user they can do it themselves."
             summary = f"blocked: {assessment.reason}"
-        elif assessment.needs_approval and name != "confirm" and session.confirm_pass:
-            session.confirm_pass = False
+        elif confirmed:
             decision = "confirmed"
-        elif assessment.needs_approval and assessment.tier == DESTRUCTIVE and ctx.allow_task:
+        elif assessment.needs_approval and assessment.tier == DESTRUCTIVE and ctx.allow_task and not guarded and not assessment.ask_each:
             decision = "task"
         elif assessment.needs_approval and not (assessment.always_key and assessment.always_key in session.allow and not guarded):
             detail_txt = detail + (f"\n\nWhy approval: {assessment.reason}" if assessment.reason else "")
@@ -559,7 +563,7 @@ class Agent:
                 decision = await self._with_cancel(
                     ui.approve(approval_title, detail_txt.strip(), TIER_NAMES.get(assessment.tier, ""),
                                assessment.tier == DESTRUCTIVE and bool(assessment.always_key) and not guarded,
-                               touch_id=strict and assessment.tier >= EXTERNAL, allow_task=assessment.tier == DESTRUCTIVE),
+                               touch_id=strict and assessment.tier >= EXTERNAL, allow_task=assessment.tier == DESTRUCTIVE and not guarded and not assessment.ask_each),
                     cancel,
                 )
             except Cancelled:
@@ -717,10 +721,12 @@ class Agent:
             system = self.system_blocks()
             unattended = bool((context or {}).get("unattended"))
             selected = bool((context or {}).get("selected_text"))
+            inherited = str((context or {}).get("taint_source") or "")
             ctx = ToolContext(hands=self.hands, computer=self.computer, memory=self.memory, cfg=self.cfg, session=session, ui=ui,
                               task_id=task_id, unattended=unattended,
                               no_screen=unattended and not (context or {}).get("allow_screen"),
-                              tainted=selected, taint_source="the selected text" if selected else "",
+                              tainted=selected or bool(inherited),
+                              taint_source=inherited or ("the selected text" if selected else ""),
                               subtask=bool((context or {}).get("subtask")))
             try:
                 await self.computer.refresh()

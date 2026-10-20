@@ -41,12 +41,25 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-[[ -f "$KC" ]] || "$ROOT/scripts/setup-signing.sh"
+"$ROOT/scripts/setup-signing.sh"
 if ! security list-keychains -d user | grep -q "jarvis-dev.keychain-db"; then
   CURRENT=($(security list-keychains -d user | tr -d '"'))
   security list-keychains -d user -s "${CURRENT[@]}" "$KC"
 fi
-security unlock-keychain -p jarvis "$KC"
-codesign --force --sign "$IDENTITY" --keychain "$KC" --identifier ai.jarvis.app "$APP" 2>&1 | grep -v "replacing existing" || true
+security unlock-keychain -p "$(<"$ROOT/.signing/keychain-pass")" "$KC"
+
+ENT="$ROOT/build/Jarvis.entitlements"
+mkdir -p "$ROOT/build"
+cat > "$ENT" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict>
+</plist>
+PLIST
+codesign --force --options runtime --entitlements "$ENT" --sign "$IDENTITY" --keychain "$KC" --identifier ai.jarvis.app "$APP" 2>&1 | grep -v "replacing existing" || true
 codesign -dv -r- "$APP" 2>&1 | grep designated
 echo "built $APP"

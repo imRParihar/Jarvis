@@ -23,7 +23,9 @@ struct ApprovalRequest: Identifiable {
     let allowAlways: Bool
     var touchID = false
     var allowTask = false
+    var taskID: String? = nil
     let reply: (String) -> Void
+    var shown = Date()
 }
 
 struct QuestionRequest: Identifiable {
@@ -110,6 +112,50 @@ final class AppState: ObservableObject {
     var lastAnswer = ""
     private var parked: [String: ConversationSnapshot] = [:]
     private var taskSession: [String: String] = [:]
+    private var waiting: [ApprovalRequest] = []
+
+    func ask(_ a: ApprovalRequest) {
+        if approval == nil { present(a) } else { waiting.append(a) }
+    }
+
+    func answered(_ id: String) {
+        waiting.removeAll { $0.id == id }
+        guard approval?.id == id else { return }
+        approval = nil
+        showNextApproval()
+    }
+
+    private func present(_ a: ApprovalRequest) {
+        focusTask(a.taskID)
+        var a = a
+        a.shown = Date()
+        approval = a
+    }
+
+    private func showNextApproval() {
+        guard approval == nil, !waiting.isEmpty else { return }
+        let next = waiting.removeFirst()
+        present(next)
+        PanelController.shared.show(focus: !VoiceController.shared.isActive, captureContext: false)
+        if VoiceController.shared.isActive { VoiceController.shared.approvalRequested(title: next.title) }
+    }
+
+    private func holdApproval() {
+        if let a = approval { waiting.insert(a, at: 0) }
+        approval = nil
+    }
+
+    private func approvalForCurrent() {
+        guard approval == nil, let tid = taskID, let i = waiting.firstIndex(where: { $0.taskID == tid }) else { return }
+        var a = waiting.remove(at: i)
+        a.shown = Date()
+        approval = a
+    }
+
+    private func dropApprovals(of tid: String?) {
+        guard let tid else { return }
+        waiting.removeAll { $0.taskID == tid }
+    }
 
     var anyRunning: Bool { running || parked.values.contains { $0.running } }
 
@@ -144,11 +190,12 @@ final class AppState: ObservableObject {
 
     func switchTo(_ id: String) {
         guard id != sessionID, var target = parked.removeValue(forKey: id) else { return }
-        approval = nil
+        holdApproval()
         question = nil
         parkCurrent()
         target.unread = false
         load(target)
+        approvalForCurrent()
         footer = target.running ? "" : target.footer
         lastActivity = Date()
         refreshTray()
@@ -176,7 +223,7 @@ final class AppState: ObservableObject {
         }
         s.footer = "Continuing an earlier conversation"
         load(s)
-        approval = nil
+        holdApproval()
         question = nil
         lastActivity = Date()
         refreshTray()
@@ -184,8 +231,8 @@ final class AppState: ObservableObject {
 
     func newSession() {
         parkCurrent()
+        holdApproval()
         load(ConversationSnapshot(id: UUID().uuidString))
-        approval = nil
         question = nil
         refreshTray()
     }
@@ -274,13 +321,19 @@ final class AppState: ObservableObject {
     func cancel(reason: String = "Stopped by you") {
         guard running, let tid = taskID else { return }
         BrainProcess.shared.request("task.cancel", ["task_id": tid, "reason": reason]) { _ in }
-        approval?.reply("deny")
+        let current = approval
         approval = nil
         question = nil
+        for w in waiting where w.taskID == tid { w.reply("deny") }
+        dropApprovals(of: tid)
+        current?.reply("deny")
     }
 
     func cancelAll(reason: String) {
         cancel(reason: reason)
+        let rest = waiting
+        waiting.removeAll()
+        for w in rest { w.reply("deny") }
         for s in parked.values where s.running {
             if let tid = s.taskID { BrainProcess.shared.request("task.cancel", ["task_id": tid, "reason": reason]) { _ in } }
         }
@@ -350,6 +403,7 @@ final class AppState: ObservableObject {
         if sid != sessionID, var p = parked[sid] {
             Self.apply(e, to: &p)
             if type == "done" {
+                dropApprovals(of: tid)
                 VoiceController.shared.backgroundFinished(taskID: tid, title: p.title, answer: p.lastAnswer)
                 p.unread = true
                 Notifier.shared.post(title: "Jarvis finished: \(p.title)", body: VoiceController.plain(p.lastAnswer), sessionID: sid)
@@ -370,8 +424,10 @@ final class AppState: ObservableObject {
         case "step.start":
             Driving.setLabel(e.str("title") ?? "")
         case "done":
+            dropApprovals(of: tid)
             approval = nil
             question = nil
+            showNextApproval()
             if let t = tid { taskSession.removeValue(forKey: t) }
             if !anyRunning { Driving.end() }
             PanelController.shared.restoreAfterTask()

@@ -145,6 +145,8 @@ class SubtaskTool(Tool):
             n = len(reg) + 1
             hid, sid = f"{ctx.task_id}-h{n}", f"sub-{ctx.task_id}-{n}"
             context = {"subtask": title, "unattended": True, "allow_screen": False}
+            if getattr(ctx, "tainted", False):
+                context["taint_source"] = getattr(ctx, "taint_source", "") or "content the main task read"
             task = asyncio.create_task(self.agent.run_task(hid, sid, instruction, context, HelperUI(ctx.ui, title)))
             reg[hid] = {"task": task, "title": title, "started": time.monotonic()}
             return ToolOutput(f"Started helper {hid} “{title}”. Use subtask wait to collect its result.", f"started “{title}”")

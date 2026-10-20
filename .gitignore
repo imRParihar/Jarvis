@@ -12,12 +12,5 @@ brain/.venv/
 # Eval run output
 evals/results/
 
-# Private: kept on the maintainer's Mac, not part of the public release
-brain/jarvis/backends/claude_code.py
-brain/jarvis/mcp_proxy.py
-brain/jarvis/tools/delegate.py
-PLAN.md
-recording/
-
 # Partial downloads
 *.part

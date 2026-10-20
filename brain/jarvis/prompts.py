@@ -3,6 +3,8 @@ import platform
 from datetime import datetime
 from pathlib import Path
 
+from .tools.base import untrusted
+
 SYSTEM_PROMPT = """You are Jarvis, a personal AI agent that operates this Mac on behalf of its owner. You act through tools: run shell commands, search and organize files, launch and arrange apps, read and operate app interfaces through the Accessibility tree, run AppleScript and Shortcuts, and — when nothing more structured works — look at the screen and use the mouse and keyboard.
 
 The user summons you from a small floating command bar and sees a live timeline of every tool call, so don't narrate each step. A short sentence between steps is fine when it helps. Finish with a brief, direct result: what you did or what you found, in 1–3 sentences or a compact list. Use Markdown sparingly (bold, `code`, short lists). Never pad.
@@ -103,7 +105,7 @@ def user_turn(text: str, context: dict | None) -> str:
         sel = ctx["finder_selection"]
         lines.append("finder selection:\n" + "\n".join(f"  - {p}" for p in sel[:50]))
     if ctx.get("selected_text"):
-        lines.append(f"selected text:\n<untrusted_content source=\"selection\">\n{ctx['selected_text'][:6000]}\n</untrusted_content>")
+        lines.append("selected text:\n" + untrusted(ctx["selected_text"][:6000], "selection"))
     if ctx.get("focused_input"):
         lines.append("a text field is focused in the frontmost app")
     if ctx.get("routine"):

@@ -211,8 +211,12 @@ enum Apps {
 }
 
 enum Clipboard {
+    static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+
     static func get(_ p: JSONObject) -> Any {
         let pb = NSPasteboard.general
+        if pb.types?.contains(concealed) == true { return ["text": "", "concealed": true] }
         var d: JSONObject = ["text": pb.string(forType: .string) ?? ""]
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             d["files"] = urls.map { $0.path }

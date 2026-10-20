@@ -4,11 +4,12 @@ import asyncio
 import base64
 import json
 import re
+import shlex
 import time
 from pathlib import Path
 
 from .hands import HandsError
-from .policy import DESTRUCTIVE, REVERSIBLE, Assessment, assess_label, assess_shell
+from .policy import DESTRUCTIVE, EXTERNAL, REVERSIBLE, TIER_NAMES, Assessment, assess_label, assess_shell, escalate_for_taint
 from .procedure import NAV_ROLES, PLACE, describe_check, knowledge_lines, stage_of, upgrade, url_matches, variation_line, variations_for
 from .teach import BROWSERS, TEXT_ROLES, describe, produced, target_name
 from .tools.base import ToolContext, ToolOutput
@@ -42,6 +43,18 @@ def fill(value, params: dict[str, str]):
     if isinstance(value, dict):
         return {k: fill(v, params) for k, v in value.items()}
     return value
+
+
+SAFE_WORD = re.compile(r"[A-Za-z0-9._/:@%+=,~-]+")
+
+
+def shell_fill(command: str, params: dict[str, str]) -> str:
+    def one(m: re.Match) -> str:
+        if m.group(1) not in params:
+            return m.group(0)
+        v = str(params[m.group(1)])
+        return v if SAFE_WORD.fullmatch(v) else shlex.quote(v)
+    return PLACEHOLDER.sub(one, command)
 
 
 def needed(spec: dict, start_at: int = 1, end_at: int | None = None) -> list[str]:
@@ -111,6 +124,9 @@ class Replayer:
         t0 = time.monotonic()
         for i in range(start, last + 1):
             step = fill(raw[i - 1], values)
+            if raw[i - 1].get("kind") == "shell":
+                step["template"] = str(raw[i - 1].get("command") or "")
+                step["command"] = shell_fill(step["template"], values)
             s_no, stage = stage_of(spec, i)
             label = f"stage {s_no}/{len(stages)} “{stage['goal']}” — " if stage else ""
             await self.progress(f"Running skill “{self.name}” — {label}step {i} of {n}: {describe(step)}")
@@ -509,6 +525,20 @@ class Replayer:
             return f" (only a {loc.get('role', 'control')} named “{loc.get('label', '')}” was there, not the recorded kind — check it did the right thing)"
         return ""
 
+    async def vet(self, cmd: str, template: str, cwd: str | None) -> None:
+        ctx = self.ctx
+        a = assess_shell(cmd, ctx.strict, cwd)
+        if ctx.tainted:
+            a = escalate_for_taint("shell", {"command": cmd}, a, ctx.taint_source, ctx.strict)
+        if a.forbidden:
+            raise StepFailed(f"Jarvis policy blocks this command: {a.reason}")
+        if not a.needs_approval or a.tier <= assess_shell(template, ctx.strict, cwd).tier:
+            return
+        decision = await ctx.ui.approve(f"Run “{cmd[:80]}”?", f"{cmd}\n\nWhy approval: {a.reason}".strip(), TIER_NAMES.get(a.tier, ""),
+                                        False, touch_id=ctx.strict and a.tier >= EXTERNAL, allow_task=False)
+        if decision != "approve":
+            raise StepFailed("the user didn't approve this command")
+
     async def do(self, step: dict, values: dict) -> str:
         kind = step.get("kind")
         app = step.get("app") or {}
@@ -518,6 +548,7 @@ class Replayer:
             cmd = str(step.get("command") or "")
             if PLACEHOLDER.search(cmd):
                 raise StepFailed("an input in this command has no value")
+            await self.vet(cmd, str(step.get("template") or cmd), step.get("cwd"))
             from .tools.shell import ShellTool
             out = await ShellTool().run({"command": cmd, "cwd": step.get("cwd") or "~", "timeout": 900}, self.ctx)
             text = out.content if isinstance(out.content, str) else ""

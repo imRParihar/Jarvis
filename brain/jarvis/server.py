@@ -18,6 +18,7 @@ from .memory import Memory
 from .rpc import STREAM_LIMIT, Peer, RPCError
 from .trace import Tracer
 from .trace_report import build_session_report
+from .tools.base import untrusted
 from .tools.shell import user_env
 from .ui import QuietUI, StdioUI
 
@@ -389,10 +390,10 @@ async def main_async() -> None:
                 routines.finished(r, "completed", QUIET_TOKEN)
                 await peer_box["peer"].notify("routines.changed", {})
                 return
-            extra = f"\n\nThe check command `{r.check}` now shows (exit {rc}):\n{out[:4000]}"
+            extra = f"\n\nThe check command `{r.check}` now shows (exit {rc}):\n{untrusted(out[:4000], 'check command')}"
             if r.last_check:
                 prev_rc, _, prev_out = r.last_check.partition("\n")
-                extra += f"\n\nLast time it showed (exit {prev_rc}):\n{prev_out[:4000]}"
+                extra += f"\n\nLast time it showed (exit {prev_rc}):\n{untrusted(prev_out[:4000], 'check command')}"
         routines.started(r)
         tid = os.urandom(6).hex()
         sid = f"routine-{r.id}-{tid[:6]}"
@@ -412,6 +413,8 @@ async def main_async() -> None:
                      "data: an empty result from an app's script can mean the app ignores scripting, so confirm once another way "
                      "before reporting that there's nothing.)")
         ctx = {"routine": r.name, "unattended": True, "allow_screen": r.allow_screen}
+        if r.check:
+            ctx["taint_source"] = "the routine's check output"
         quiet = r.quiet and not manual
         ui = QuietUI() if quiet else StdioUI(peer_box["peer"], tid)
         if not quiet:

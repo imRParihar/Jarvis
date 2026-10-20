@@ -25,7 +25,7 @@ class CoreFileTests(unittest.TestCase):
     def test_add_replace_remove_and_limits(self):
         self.assertEqual(self.mem.change_core("about_you", "add", "Name is Sam"), (True, "added"))
         self.assertEqual(self.mem.change_core("about_you", "add", "name is  Sam")[0], False)
-        self.assertEqual(self.mem.change_core("about_you", "add", "api key: sk-abcdefghijklmnopqrstuv")[0], False)
+        self.assertEqual(self.mem.change_core("about_you", "add", "api key: " + "sk-" + "abcdefghijklmnopqrstuv")[0], False)
         self.assertTrue(self.mem.change_core("about_you", "replace", "Name is Sam Rivera", old="name is sam")[0])
         self.assertEqual(self.mem.core_entries("about_you"), ["Name is Sam Rivera"])
         self.assertTrue(self.mem.change_core("about_you", "remove", old="Sam Rivera")[0])

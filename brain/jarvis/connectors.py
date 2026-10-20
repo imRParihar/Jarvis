@@ -24,6 +24,7 @@ from mcp.types import CONNECTION_CLOSED
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 
 from .policy import DESTRUCTIVE, EXTERNAL, READ, Assessment
+from .security import keychain_set
 from .tools.base import Prepared, Tool, ToolContext, ToolOutput, clip, untrusted
 
 log = logging.getLogger("jarvis.connectors")
@@ -251,9 +252,7 @@ class ConnectorHub:
             return None
 
     def set_token(self, cid: str, token: str) -> bool:
-        out = subprocess.run(["/usr/bin/security", "add-generic-password", "-U", "-a", os.environ.get("USER", "jarvis"),
-                              "-s", f"jarvis-connector-{cid}", "-w", token.strip()], capture_output=True, timeout=5)
-        return out.returncode == 0
+        return keychain_set(f"jarvis-connector-{cid}", token)
 
     def public(self) -> list[dict]:
         out = []

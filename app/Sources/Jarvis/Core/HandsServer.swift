@@ -58,7 +58,8 @@ final class HandsServer {
         listenFD = fd
 
         HandsServer.current = self
-        if HandsServer.developerAccess { writeToken() } else { try? FileManager.default.removeItem(at: Paths.handsToken) }
+        UserDefaults.standard.set(false, forKey: "developerAccess")
+        try? FileManager.default.removeItem(at: Paths.handsToken)
 
         let t = Thread { [weak self] in self?.acceptLoop() }
         t.name = "hands.accept"

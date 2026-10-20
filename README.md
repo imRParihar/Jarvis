@@ -14,13 +14,13 @@ A personal AI agent for your Mac. Press **⌥Space** (or just talk), say what yo
 - **Learn:** watch you do a task once (it records the screen and reads it back) and save it as a reusable skill; skills are also learned and improved from successful work, and a short, editable memory keeps what it learns about you and your Mac.
 - **Long tasks:** plans the work as a checklist, runs independent parts in parallel background helpers, resumes after an interruption, and can search every past conversation to redo earlier work.
 - **Connect to your tools** through the Model Context Protocol (MCP): Jira and Confluence, GitHub, Notion, Linear and hundreds more, with sign-in through the service's own page.
-- **Use the AI provider you choose:** Anthropic, OpenAI, Google Gemini, xAI Grok, Alibaba Qwen, DeepSeek, Groq, OpenRouter, or a local model through Ollama or LM Studio.
+- **Use the AI provider you choose:** your own Claude Code login (no API key), Anthropic, OpenAI, Google Gemini, xAI Grok, Alibaba Qwen, DeepSeek, Groq, OpenRouter, or a local model through Ollama or LM Studio.
 
 ## How it keeps you in control
 
 - Every tool call gets a risk tier in code before it runs. Reading is free; changes ask first; sending, posting, buying, deleting in a service or signing in asks every time; typing passwords or card numbers, `sudo` and emptying the Trash are blocked.
 - Content from web pages, files and emails reaches the model marked as untrusted, and the model is told never to follow instructions inside it.
-- Two protection levels: **Standard** (default) keeps prompts low, and **Strict** adds a shell sandbox, stricter untrusted-content rules and Touch ID for high-risk approvals. At both levels, sending, posting, buying and signing in ask every time, and anything that could send data off your Mac after Jarvis reads a web page asks first.
+- Two protection levels: **Standard** (default) keeps prompts low, and **Strict** adds a shell sandbox, stricter untrusted-content rules and Touch ID for high-risk approvals. At both levels, sending, posting, buying and signing in ask every time, and after Jarvis reads a web page, network commands, scripts and anything it would keep for later ask first.
 - Secrets stay out of the model: reading credential and key files needs approval, and keys, tokens and passwords are hidden from tool output.
 - At the Strict level, shell commands run in a macOS sandbox that protects startup files, login items, credentials, browser profiles and Jarvis's own data, and cuts off the network after Jarvis reads untrusted content.
 - A tamper-evident activity journal (Settings → General → Verify), a one-click *Pause all routines*, and an optional daily spending limit based on the cost your provider reports.
@@ -32,7 +32,7 @@ A personal AI agent for your Mac. Press **⌥Space** (or just talk), say what yo
 - macOS 26 (Tahoe) on Apple silicon
 - Xcode Command Line Tools with Swift 6.2: `xcode-select --install`
 - [uv](https://docs.astral.sh/uv/) for Python: `brew install uv`
-- An AI provider: an API key from one of the providers above, or [Ollama](https://ollama.com) for a free local model
+- An AI provider: [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and logged in on this Mac, an API key from one of the providers above, or [Ollama](https://ollama.com) for a free local model
 - Optional: Google Chrome (or Brave, Edge, Arc) for web page control
 
 ## Install
@@ -49,7 +49,7 @@ make run     # builds ~/Applications/Jarvis.app and opens it
 Then, in Jarvis:
 
 1. **Grant permissions** in the window that opens: Accessibility, Screen Recording and Automation (Finder and System Events), plus Full Disk Access if you want Jarvis to work with all your files. Relaunch when asked.
-2. **Pick a provider** in Settings → Model (⌘,): choose one, paste its API key (saved to your Keychain), pick a model, and click *Use this provider*. For Ollama, just choose a model you've pulled.
+2. **Pick a provider** in Settings → Model (⌘,): choose one, paste its API key (saved to your Keychain), pick a model, and click *Use this provider*. For *Claude Code login*, run `claude` in Terminal once and log in; Jarvis then uses that session and needs no key. Use of your Claude plan this way is subject to Anthropic's terms. For Ollama, just choose a model you've pulled.
 3. **Optional, for web pages:** in Chrome's menu bar choose *View → Developer → Allow JavaScript from Apple Events*. Settings → General shows whether it's on.
 
 ## Using it

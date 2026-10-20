@@ -894,7 +894,7 @@ sequenceDiagram
       <tr><td>Approval cards</td><td>You. High-risk cards need Touch ID or your Mac password; developer tools can deny but never approve them</td></tr>
       <tr><td>URL scheme, AppleScript commands to Jarvis</td><td>None exist</td></tr>
       <tr><td>Network</td><td>No listening port at all</td></tr>
-      <tr><td>Voice</td><td>Anyone near the microphone; high-risk actions still need Touch ID</td></tr>
+      <tr><td>Voice</td><td>With voice ID, only your voice while a task runs; a short spoken "yes" to a waiting card is accepted even when it's too short to check. At the Strict level, high-risk actions still need Touch ID</td></tr>
       <tr><td>Web pages, emails, files</td><td>Can't call Jarvis, but can try to fool the model; the rules below limit what a fooled model can do</td></tr>
     </tbody>
   </table></div>
@@ -902,12 +902,21 @@ sequenceDiagram
   <h3>Hardening added in October 2026</h3>
   <ul>
     <li><strong>Secret shield:</strong> reading SSH, cloud or browser credentials, <code>.env</code> or key files needs approval every time; reading Keychain passwords is blocked; keys, tokens and passwords in any tool output become <code>[hidden by Jarvis]</code> before the model sees them.</li>
-    <li><strong>Untrusted-content tracking:</strong> once a task reads a page, file, email, connector result or search result, anything that could send data out (network commands, URLs carrying data, AppleScript keystrokes or Terminal scripts) needs approval, and "always allow" stops applying for that task.</li>
-    <li><strong>Touch ID</strong> for external-tier approvals; a spoken "yes" triggers it too.</li>
-    <li><strong>Sandboxed shell:</strong> every command runs under <code>/usr/bin/sandbox-exec</code> with a profile built per command. Always: no writes to startup files, login items, credential folders, browser profiles or Jarvis's data, and no connection to Jarvis's sockets. Reading keys, cookies and password stores only when the command names them. After untrusted content: no network, DNS, app launches or Apple Events, unless you approve a command that needs them.</li>
+    <li><strong>Untrusted-content tracking:</strong> once a task reads a page, file, email, connector result or search result, anything that could send data out (network commands, URLs carrying data, AppleScript keystrokes or Terminal scripts) needs approval, and at the Strict level "always allow" stops applying for that task.</li>
+    <li><strong>Touch ID</strong> for external-tier approvals at the Strict level; a spoken "yes" triggers it too.</li>
+    <li><strong>Sandboxed shell</strong> (Strict, or when you switch it on): every command runs under <code>/usr/bin/sandbox-exec</code> with a profile built per command. Always: no writes to startup files, login items, credential folders, browser profiles or Jarvis's data, and no connection to Jarvis's sockets. Reading keys, cookies and password stores only when the command names them. After untrusted content: no network, DNS, app launches or Apple Events, unless you approve a command that needs them.</li>
     <li><strong>Script escapes ask first:</strong> AppleScript that runs shell commands, types into Terminal or iTerm, or runs JavaScript in a page needs approval. Writing startup files or login items with the files tool needs Touch ID.</li>
     <li><strong>Tamper-evident journal:</strong> every task, step, decision and memory change is linked into a hash chain whose newest link is kept in the Keychain. Settings → General → <em>Verify</em> recomputes it.</li>
     <li><strong>Kill switch and limit:</strong> <em>Pause all routines</em> in the menu bar and Settings, and an optional daily spending limit based on the cost providers report.</li>
+  </ul>
+  <h3>Hardening before the public release</h3>
+  <ul>
+    <li><strong>Approvals:</strong> cards wait in line per task, Approve ignores Return for 0.8 s after a card appears, and an approved <code>confirm</code> covers only the next on-screen click.</li>
+    <li><strong>Shell names:</strong> a command whose name is built at run time asks first, wrappers such as <code>env</code>, <code>nice</code> and <code>timeout</code> are looked through, "always allow" covers only one simple command, and commands can't change Jarvis's own settings.</li>
+    <li><strong>After untrusted content:</strong> programs and scripts count as outward, anything Jarvis would keep for later (memories, skills, routines, starting to watch) asks every time, helpers inherit the taint, and a routine's check output is treated as untrusted.</li>
+    <li><strong>Skills:</strong> values filled into a recorded command are quoted, and a filled command that's riskier than the recorded one asks again.</li>
+    <li><strong>Secrets:</strong> symlinks and wildcards are resolved before path checks, JSON-style keys are hidden, concealed clipboard items aren't read, Jarvis's pastes skip clipboard history, and keys reach the Keychain through a pipe.</li>
+    <li><strong>The app:</strong> signed with the hardened runtime; lowering the protection level, turning off Touch ID or turning on developer access needs Touch ID or your password, and developer access ends when Jarvis quits.</li>
   </ul>
   <div class="tablewrap"><table>
     <thead><tr><th>Check</th><th>Measured cost</th></tr></thead>

@@ -10,9 +10,10 @@ from .security import network_command, sensitive_in_command
 CREDENTIAL_CLIS = {"git", "ssh", "scp", "sftp", "rsync", "gh", "aws", "gcloud", "az", "kubectl", "docker", "terraform", "heroku",
                    "vercel", "npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "brew", "gem", "cargo", "go"}
 
-PROTECTED_WRITE_DIRS = [".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", "Library/Keychains", "Library/LaunchAgents"]
+PROTECTED_WRITE_DIRS = [".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".config/git", ".local/bin", "Library/Keychains",
+                        "Library/LaunchAgents"]
 PROTECTED_WRITE_FILES = [".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".profile", ".netrc",
-                         ".npmrc", ".pypirc", ".git-credentials", ".gitconfig"]
+                         ".npmrc", ".pypirc", ".git-credentials", ".gitconfig", "Library/Preferences/ai.jarvis.app.plist"]
 SECRET_READ_DIRS = [".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".config/gh", "Library/Keychains", "Library/Cookies",
                     "Library/Containers/com.apple.Safari/Data/Library/Cookies"]
 SECRET_READ_FILES = [".netrc", ".npmrc", ".pypirc", ".git-credentials"]
@@ -43,7 +44,8 @@ def build_profile(jarvis_home: str, allow_secret_reads: bool, allow_network: boo
     if not allow_secret_reads:
         reads = [f"(subpath {_q(f'{h}/{d}')})" for d in SECRET_READ_DIRS]
         reads += [f"(literal {_q(f'{h}/{f}')})" for f in SECRET_READ_FILES]
-        reads += [f"(subpath {_q(f'{jh}/oauth')})", f"(subpath {_q(f'{jh}/traces')})", f"(literal {_q(f'{jh}/hands.token')})"]
+        reads += [f"(subpath {_q(f'{jh}/oauth')})", f"(subpath {_q(f'{jh}/traces')})", f"(literal {_q(f'{jh}/hands.token')})",
+                  f"(literal {_q(f'{jh}/connectors.json')})"]
         reads.append(f'(regex #"^{_rx(h)}/Library/Application Support/{BROWSERS}/[^/]+/(Cookies|Login Data|Login Data For Account|Web Data)$")')
         reads.append(f'(regex #"^{_rx(h)}/Library/Application Support/Firefox/Profiles/[^/]+/(logins\\.json|key4\\.db|cookies\\.sqlite)$")')
         reads.append(f'(regex #"^{_rx(h)}/Library/(Group Containers|Application Support|Containers)/{PASSWORD_MANAGERS}/")')
