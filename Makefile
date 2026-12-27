@@ -1,4 +1,4 @@
-.PHONY: setup app run restart stop test hands-check dev evals logs
+.PHONY: setup app run restart stop test hands-check dev evals logs bench
 
 APP := $(HOME)/Applications/Jarvis.app
 PY := brain/.venv/bin/python
@@ -30,6 +30,9 @@ hands-check: brain/.venv
 
 dev: brain/.venv
 	cd brain && .venv/bin/jarvis-dev "$(T)" $(ARGS)
+
+bench: brain/.venv
+	cd brain && .venv/bin/python -m jarvis.bench $(ARGS)
 
 evals: brain/.venv
 	$(PY) evals/run.py $(F) -v

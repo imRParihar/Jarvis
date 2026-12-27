@@ -16,6 +16,8 @@ A personal AI agent for your Mac. Press **⌥Space** (or just talk), say what yo
 - **Connect to your tools** through the Model Context Protocol (MCP): Jira and Confluence, GitHub, Notion, Linear and hundreds more, with sign-in through the service's own page.
 - **Use the AI provider you choose:** your own Claude Code login (no API key), Anthropic, OpenAI, Google Gemini, xAI Grok, Alibaba Qwen, DeepSeek, Groq, OpenRouter, or a local model through Ollama or LM Studio.
 
+- **Instant commands:** short requests like “scroll down”, “next tab”, “zoom in”, “press cmd+t”, “type hello”, “open Safari” or “open github.com” run in milliseconds with no AI call, through the same safety checks. Anything longer goes to the model. Turn it off with `instant_commands: false` in `config.json`.
+
 ## How it keeps you in control
 
 - Every tool call gets a risk tier in code before it runs. Reading is free; changes ask first; sending, posting, buying, deleting in a service or signing in asks every time; typing passwords or card numbers, `sudo` and emptying the Trash are blocked.
@@ -85,6 +87,7 @@ make dev T="open Calculator and compute 12*12"   # run one task in the terminal
 make hands-check   # exercise the Mac-control server without calling a model
 make logs          # follow the brain log
 make evals         # live task suite (uses your provider)
+make bench         # offline speed bench: Jarvis's own latency with a stand-in model (no key, no network)
 ```
 
 ## Limitations

@@ -23,6 +23,7 @@ class Provider:
     models: tuple[str, ...] = ()
     note: str = ""
     key_url: str = ""
+    max_images: int = 0  # most images the provider takes in one request (0: no limit that matters here)
 
 
 CLAUDE_CODE = importlib.util.find_spec("jarvis.backends.claude_code") is not None
@@ -31,7 +32,7 @@ PROVIDERS: list[Provider] = ([
     Provider("claude_code", "Claude Code login (no key)", "claude_code", needs_key=False, models=("sonnet", "opus", "haiku"),
              note="Uses your logged-in `claude` CLI and its plan. Personal use only."),
 ] if CLAUDE_CODE else []) + [
-    Provider("anthropic", "Anthropic API", "anthropic", models=("claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5", "claude-opus-5-5"),
+    Provider("anthropic", "Anthropic API", "anthropic", models=("claude-sonnet-5", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-4-5"),
              note="Best screen control (native computer-use tools).", key_url="https://console.anthropic.com/settings/keys"),
     Provider("openai", "OpenAI", "openai", "https://api.openai.com/v1", key_url="https://platform.openai.com/api-keys"),
     Provider("gemini", "Google Gemini", "openai", "https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -41,7 +42,7 @@ PROVIDERS: list[Provider] = ([
              key_url="https://dashscope.console.aliyun.com"),
     Provider("deepseek", "DeepSeek", "openai", "https://api.deepseek.com/v1", models=("deepseek-chat", "deepseek-reasoner"),
              key_url="https://platform.deepseek.com/api_keys"),
-    Provider("groq", "Groq", "openai", "https://api.groq.com/openai/v1", key_url="https://console.groq.com/keys"),
+    Provider("groq", "Groq", "openai", "https://api.groq.com/openai/v1", key_url="https://console.groq.com/keys", max_images=3),
     Provider("openrouter", "OpenRouter (hundreds of models)", "openai", "https://openrouter.ai/api/v1", key_url="https://openrouter.ai/keys"),
     Provider("ollama", "Ollama (local, free)", "openai", "http://localhost:11434/v1", needs_key=False, note="Runs models on this Mac."),
     Provider("lmstudio", "LM Studio (local)", "openai", "http://localhost:1234/v1", needs_key=False),

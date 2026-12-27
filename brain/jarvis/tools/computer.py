@@ -284,8 +284,8 @@ class Computer:
             local = sum(diff[i] for i in calm) / max(1, len(calm))
         return Change(changed, local, moving)
 
-    async def execute(self, name: str, inp: dict) -> list[dict] | str:
-        watch = name in WATCHED
+    async def execute(self, name: str, inp: dict, watch: bool = True) -> list[dict] | str:
+        watch = watch and name in WATCHED
         seen = await window.before(self.hands, pages=False) if watch else None
         out = await self.act(name, inp)
         if watch and isinstance(out, str):
