@@ -9,7 +9,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import prompts
+from . import instant, prompts
 from .config import Config
 from .hands import Hands, HandsError
 from .llm import usage_cost
@@ -95,6 +95,16 @@ class TaskStats:
     reported_cost: float | None = None
     trace: object = field(default_factory=NullTrace)
     created: list = field(default_factory=list)
+    calls_timing: list = field(default_factory=list)
+    first_step_ms: int | None = None
+    tools_ms: int = 0
+
+    def timing(self) -> dict:
+        """Where the task's time went, in ms: the first step, each model call (time to first token, total), tools."""
+        ttft = [c["ttft_ms"] for c in self.calls_timing if c.get("ttft_ms") is not None]
+        return {"total_ms": int((time.monotonic() - self.started) * 1000), "first_step_ms": self.first_step_ms,
+                "model_ms": sum(c.get("ms", 0) for c in self.calls_timing), "model_calls": len(self.calls_timing),
+                "first_token_ms": ttft[0] if ttft else None, "ttft_ms": ttft, "tools_ms": self.tools_ms}
 
     def add_usage(self, **fields) -> None:
         for k, v in fields.items():
@@ -141,6 +151,66 @@ def _jsonable(msg) -> dict:
             "stop_reason": getattr(msg, "stop_reason", None)}
 
 
+def _finished_block(stream, event):
+    """The complete content block a content_block_stop event closes (the SDK's accumulated copy)."""
+    block = getattr(event, "content_block", None)
+    if block is not None:
+        return block
+    snap = getattr(stream, "current_message_snapshot", None)
+    idx = getattr(event, "index", None)
+    try:
+        return snap.content[idx] if snap is not None and idx is not None else None
+    except (IndexError, AttributeError, TypeError):
+        return None
+
+
+class EarlyTools:
+    """Runs each tool call as soon as its block has finished streaming, in order, while the model is still writing
+    the rest of its reply. Same pipeline and same ordering rules as `Agent._run_tools`; results come back in the
+    order of the final message."""
+
+    def __init__(self, agent: "Agent", ctx: ToolContext, ui: UI, cancel: asyncio.Event, stats: TaskStats):
+        self.agent, self.ctx, self.ui, self.cancel, self.stats = agent, ctx, ui, cancel, stats
+        self.state: dict = {}
+        self.results: dict[str, asyncio.Task] = {}
+        self._last: asyncio.Task | None = None
+
+    @property
+    def started(self) -> bool:
+        return bool(self.results)
+
+    def add(self, block) -> None:
+        bid = getattr(block, "id", None)
+        if not bid or bid in self.results:
+            return
+        prev = self._last
+
+        async def run():
+            if prev is not None:
+                await asyncio.gather(prev, return_exceptions=True)
+            return await self.agent._run_block(block, self.ctx, self.ui, self.cancel, self.stats, self.state)
+
+        self._last = self.results[bid] = asyncio.create_task(run())
+
+    async def finish(self, tool_uses) -> list[dict]:
+        out = []
+        for block in tool_uses:
+            task = self.results.get(block.id)
+            if task is None:  # never seen finishing (should not happen): run it now, after the others
+                if self._last is not None:
+                    await asyncio.gather(self._last, return_exceptions=True)
+                out.append(await self.agent._run_block(block, self.ctx, self.ui, self.cancel, self.stats, self.state))
+            else:
+                out.append(await task)
+        return out
+
+    async def abort(self) -> None:
+        for t in self.results.values():
+            t.cancel()
+        if self.results:
+            await asyncio.gather(*self.results.values(), return_exceptions=True)
+
+
 class Agent:
     def __init__(self, cfg: Config, hands: Hands, memory: Memory, client: anthropic.AsyncAnthropic | None, profile: str = "auto",
                  hub=None, routines=None):
@@ -173,6 +243,7 @@ class Agent:
         self.gui_changed = asyncio.Event()
         self.running_tasks: dict[str, dict] = {}
         self.heard: dict[str, list[str]] = {}
+        self.instant_state = instant.InstantState()
         self.cc = None
         self.oa = None
         from . import providers
@@ -336,7 +407,9 @@ class Agent:
             session.messages.append({"role": "user", "content": results})
 
     @staticmethod
-    def _prune_images(session: Session, max_images: int = 14, keep: int = 6) -> None:
+    def _prune_images(session: Session, max_images: int = 8, keep: int = 3) -> None:
+        """Replace older screenshots with a note once there are more than `max_images`, keeping the newest `keep`.
+        Pruning in batches (not every turn) keeps most of the cached prefix valid between prunes."""
         locs = []
         for mi, m in enumerate(session.messages):
             if m["role"] != "user" or not isinstance(m["content"], list):
@@ -362,7 +435,8 @@ class Agent:
         else:
             session.messages.append({"role": "user", "content": [block]})
 
-    async def _call_model(self, messages: list, system: list[dict], ui: UI, cancel: asyncio.Event, fast: bool = False, trace=None):
+    async def _call_model(self, messages: list, system: list[dict], ui: UI, cancel: asyncio.Event, fast: bool = False, trace=None,
+                          timing: list | None = None, on_tool=None):
         if fast:
             kwargs = dict(
                 model=self.cfg.fast_model,
@@ -372,6 +446,8 @@ class Agent:
                 messages=messages,
                 cache_control={"type": "ephemeral"},
             )
+            if self.cfg.fast_effort and not self.cfg.fast_model.startswith("claude-haiku-4"):
+                kwargs["output_config"] = {"effort": self.cfg.fast_effort}
         else:
             kwargs = dict(
                 model=self.cfg.model,
@@ -393,11 +469,15 @@ class Agent:
             if betas:
                 kwargs["betas"] = betas
 
+        first: list[float] = []
+
         async def go():
             in_text = False
             async with self.client.beta.messages.stream(**kwargs) as stream:
                 async for event in stream:
                     et = event.type
+                    if not first and et in ("content_block_start", "content_block_delta"):
+                        first.append(time.monotonic())
                     if et == "content_block_start":
                         in_text = event.content_block.type == "text"
                     elif et == "content_block_delta" and event.delta.type == "text_delta":
@@ -405,6 +485,10 @@ class Agent:
                     elif et == "content_block_stop" and in_text:
                         in_text = False
                         await ui.emit("narration.end")
+                    elif et == "content_block_stop" and on_tool is not None:
+                        block = _finished_block(stream, event)
+                        if block is not None and getattr(block, "type", "") == "tool_use":
+                            on_tool(block)
                 return await stream.get_final_message()
 
         t0 = time.monotonic()
@@ -426,12 +510,16 @@ class Agent:
             if not fast and "fallback" in msg and self._fallbacks_ok:
                 log.warning("disabling fallbacks: %s", e)
                 self._fallbacks_ok = False
-                return await self._call_model(messages, system, ui, cancel, trace=trace)
+                return await self._call_model(messages, system, ui, cancel, trace=trace, timing=timing, on_tool=on_tool)
             if not fast and ("context_management" in msg or "clear_tool_uses" in msg) and self._ctx_edit_ok:
                 log.warning("disabling context editing: %s", e)
                 self._ctx_edit_ok = False
-                return await self._call_model(messages, system, ui, cancel, trace=trace)
+                return await self._call_model(messages, system, ui, cancel, trace=trace, timing=timing, on_tool=on_tool)
             raise
+        ms = int((time.monotonic() - t0) * 1000)
+        ttft = int((first[0] - t0) * 1000) if first else None
+        if timing is not None:
+            timing.append({"ttft_ms": ttft, "ms": ms, "fast": fast})
         if trace is not None and trace.enabled:
             try:
                 u = result.usage
@@ -442,7 +530,7 @@ class Agent:
                                   "cache_read": getattr(u, "cache_read_input_tokens", 0) or 0, "output": getattr(u, "output_tokens", 0) or 0,
                                   "web_searches": getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0,
                                   **_cache_split(u)},
-                           ms=int((time.monotonic() - t0) * 1000), note="fast" if fast else "")
+                           ms=ms, ttft_ms=ttft, note="fast" if fast else "")
             except Exception:
                 log.warning("trace record failed", exc_info=True)
         return result
@@ -505,7 +593,7 @@ class Agent:
             self.gui_changed.set()
 
     async def execute_one(self, name: str, inp: dict, is_comp: bool, ctx: ToolContext, ui: UI, cancel: asyncio.Event,
-                          stats: TaskStats) -> tuple[str | list[dict], bool]:
+                          stats: TaskStats, watch: bool = True) -> tuple[str | list[dict], bool]:
         session = ctx.session
         if self._is_gui(name, inp, is_comp):
             try:
@@ -539,6 +627,8 @@ class Agent:
             assessment = escalate_for_taint(name, inp, assessment, ctx.taint_source, strict)
 
         via = method_of(name, is_comp)
+        if stats.first_step_ms is None:
+            stats.first_step_ms = int((time.monotonic() - stats.started) * 1000)
         await ui.emit("step.start", step_id=step_id, title=title, detail=detail, icon=icon, via=via)
         decision = "auto"
         status, summary, content, ok = "ok", "", "", True
@@ -585,7 +675,7 @@ class Agent:
         if ok:
             try:
                 if is_comp:
-                    out = await self._with_cancel(self.computer.execute(name, inp), cancel)
+                    out = await self._with_cancel(self.computer.execute(name, inp, watch=watch), cancel)
                     content = out
                     summary = "done" if out == "OK" else ("captured" if isinstance(out, list) else str(out)[:120])
                 else:
@@ -614,6 +704,7 @@ class Agent:
                 ctx.tainted = True
                 ctx.taint_source = title
         ms = int((time.monotonic() - t0) * 1000)
+        stats.tools_ms += ms
         stats.steps += 1
         brief = title if not detail or len(title) > 50 else f"{title} ({' '.join(str(detail).split())[:60]})"
         stats.trail.append(brief + ("" if ok else f" [{status}]"))
@@ -631,29 +722,89 @@ class Agent:
             log.exception("journal step failed")
         return content, ok
 
+    async def _run_block(self, block, ctx: ToolContext, ui: UI, cancel: asyncio.Event, stats: TaskStats, state: dict) -> dict:
+        name = block.name
+        inp = block.input if isinstance(block.input, dict) else {}
+        is_comp = getattr(block, "toolset_name", None) == TOOLSET_NAME or (name in COMPUTER_MEMBERS and name not in self.tool_map)
+        res: dict = {"type": "tool_result", "tool_use_id": block.id}
+        if is_comp:
+            res["toolset_name"] = TOOLSET_NAME
+        if cancel.is_set():
+            res.update(content="Cancelled by the user.", is_error=True)
+        elif is_comp and state.get("computer_failed"):
+            res.update(content="Not executed: an earlier computer action in this turn failed.", is_error=True)
+        else:
+            content, ok = await self.execute_one(name, inp, is_comp, ctx, ui, cancel, stats)
+            if is_comp and not ok:
+                state["computer_failed"] = True
+            res["content"] = content if isinstance(content, list) else [{"type": "text", "text": str(content) or "(empty)"}]
+            if not ok:
+                res["is_error"] = True
+        return res
+
     async def _run_tools(self, tool_uses, ctx: ToolContext, ui: UI, cancel: asyncio.Event, stats: TaskStats) -> list[dict]:
-        results: list[dict] = []
-        computer_failed = False
-        for block in tool_uses:
-            name = block.name
-            inp = block.input if isinstance(block.input, dict) else {}
-            is_comp = getattr(block, "toolset_name", None) == TOOLSET_NAME or (name in COMPUTER_MEMBERS and name not in self.tool_map)
-            res: dict = {"type": "tool_result", "tool_use_id": block.id}
-            if is_comp:
-                res["toolset_name"] = TOOLSET_NAME
-            if cancel.is_set():
-                res.update(content="Cancelled by the user.", is_error=True)
-            elif is_comp and computer_failed:
-                res.update(content="Not executed: an earlier computer action in this turn failed.", is_error=True)
-            else:
-                content, ok = await self.execute_one(name, inp, is_comp, ctx, ui, cancel, stats)
-                if is_comp and not ok:
-                    computer_failed = True
-                res["content"] = content if isinstance(content, list) else [{"type": "text", "text": str(content) or "(empty)"}]
-                if not ok:
-                    res["is_error"] = True
-            results.append(res)
-        return results
+        state: dict = {}
+        return [await self._run_block(block, ctx, ui, cancel, stats, state) for block in tool_uses]
+
+    # Every API backend goes through these two, so a speed-up made here reaches all providers. A backend only supplies
+    # `call(on_tool)`: ask its model, and hand each tool call to `on_tool` as soon as that call has finished streaming.
+    async def model_turn(self, call, ctx: ToolContext, ui: UI, cancel: asyncio.Event, stats: TaskStats) -> tuple[object, EarlyTools | None]:
+        early = EarlyTools(self, ctx, ui, cancel, stats) if self.cfg.stream_tools else None
+        try:
+            return await call(early.add if early else None), early
+        except BaseException:
+            if early:
+                await early.abort()
+            raise
+
+    async def tool_turn(self, session: Session, tool_uses: list, early: EarlyTools | None, ctx: ToolContext, ui: UI,
+                        cancel: asyncio.Event, stats: TaskStats, image_limit: int = 0) -> None:
+        """Collect the reply's tool results into the session and trim old screenshots. `image_limit` is the provider's own cap."""
+        if early and early.started:
+            results = await early.finish(tool_uses)
+        else:
+            results = await self._run_tools(tool_uses, ctx, ui, cancel, stats)
+        session.messages.append({"role": "user", "content": results})
+        most = min(self.cfg.screenshots_max, image_limit) if image_limit else self.cfg.screenshots_max
+        self._prune_images(session, most, min(self.cfg.screenshots_keep, most))
+
+    def _instant_plan(self, text: str, context: dict | None) -> list | None:
+        ctx = context or {}
+        if not self.cfg.instant_commands or ctx.get("unattended") or ctx.get("routine") or ctx.get("subtask"):
+            return None
+        try:
+            return instant.match(text, ctx, self.instant_state)
+        except Exception:
+            log.exception("instant match failed")
+            return None
+
+    async def _run_instant(self, steps: list, ctx: ToolContext, ui: UI, cancel: asyncio.Event,
+                           stats: TaskStats) -> tuple[str, str] | None:
+        """Run an instant command's steps through the normal pipeline. None hands the request to the model."""
+        done = []
+        for step in steps:
+            inp = dict(step.input)
+            if inp.pop("at_pointer", False):
+                try:
+                    await self.computer.ensure()
+                    r = await self.hands.call("input.cursor")
+                    inp["coordinate"] = self.computer.to_model([r["x"], r["y"]])
+                except Exception:
+                    log.warning("pointer position unavailable for an instant click", exc_info=True)
+                    return None
+            name = inp.get("action") if step.is_comp else step.tool
+            # No model reads the result, so skip the before/after look at the window that helps a model's next step.
+            content, ok = await self.execute_one(name, inp, step.is_comp, ctx, ui, cancel, stats, watch=False)
+            if not ok:
+                text = content if isinstance(content, str) else ""
+                if text.startswith(("The user denied", "Cancelled", "Blocked by Jarvis policy")):
+                    return "completed", "Okay, I didn't do that."
+                await ui.emit("info", text="Handing off to the full agent…")
+                return None
+            done.append(step)
+        instant.remember(self.instant_state, steps)
+        stats.used("instant")
+        return "completed", done[-1].done_text or "Done."
 
     def _fast_candidate(self, text: str, session: Session) -> bool:
         if not self.cfg.fast_path or self.tools is None:
@@ -675,7 +826,7 @@ class Agent:
             history = history[:-1]
         messages = list(history) + [{"role": "user", "content": [{"type": "text", "text": prompts.user_turn(text, context)}]}]
         for _ in range(FAST_MAX_TURNS):
-            msg = await self._call_model(messages, system, ui, cancel, fast=True, trace=stats.trace)
+            msg = await self._call_model(messages, system, ui, cancel, fast=True, trace=stats.trace, timing=stats.calls_timing)
             stats.turns += 1
             stats.cost += usage_cost(self.cfg.fast_model, msg.usage)
             stats.add_usage(input=getattr(msg.usage, "input_tokens", 0), cache_write=getattr(msg.usage, "cache_creation_input_tokens", 0),
@@ -734,7 +885,16 @@ class Agent:
                 log.warning("screen info unavailable: %s", e)
             model_used = self.cfg.model
             fast_done = False
-            if self.cc is not None:
+            steps = self._instant_plan(text, context)
+            if steps:
+                ran = await self._run_instant(steps, ctx, ui, cancel, stats)
+                if ran is not None:
+                    status, answer = ran
+                    fast_done = True
+                    model_used = "instant"
+            if fast_done:
+                pass
+            elif self.cc is not None:
                 model_used = f"claude-code/{self.cfg.cc_model}"
                 try:
                     status, answer = await self.cc.run(task_id, session, text, context, ui, cancel, stats, ctx)
@@ -778,7 +938,9 @@ class Agent:
                         status = "stopped"
                         answer = f"I paused because this task reached its {which} budget. Tell me to continue if you want me to keep going."
                         break
-                    msg = await self._call_model(session.messages, system, ui, cancel, trace=stats.trace)
+                    msg, early = await self.model_turn(
+                        lambda on_tool: self._call_model(session.messages, system, ui, cancel, trace=stats.trace,
+                                                         timing=stats.calls_timing, on_tool=on_tool), ctx, ui, cancel, stats)
                     stats.turns += 1
                     stats.cost += usage_cost(self.cfg.model, msg.usage)
                     stats.cache_read += getattr(msg.usage, "cache_read_input_tokens", 0) or 0
@@ -809,9 +971,7 @@ class Agent:
                         if msg.stop_reason == "max_tokens":
                             answer += "\n\n_(response was cut off)_"
                         break
-                    results = await self._run_tools(tool_uses, ctx, ui, cancel, stats)
-                    session.messages.append({"role": "user", "content": results})
-                    self._prune_images(session)
+                    await self.tool_turn(session, tool_uses, early, ctx, ui, cancel, stats)
             except Cancelled:
                 status = "cancelled"
                 answer = self.cancel_reasons.get(task_id, "Stopped.")
@@ -836,6 +996,7 @@ class Agent:
                 self.release_gui(task_id)
 
             secs = time.monotonic() - stats.started
+            timing = stats.timing()
             u = stats.usage
             cost_txt = f"input {u.get('input', 0):,} · cache write {u.get('cache_write', 0):,} · cache read {u.get('cache_read', 0):,} · output {u.get('output', 0):,}"
             if stats.reported_cost is not None:
@@ -847,20 +1008,22 @@ class Agent:
             if answer:
                 await ui.emit("answer" if status in ("completed", "stopped") else "error", text=answer)
             await ui.emit("done", status=status, footer=footer, steps=stats.steps, seconds=round(secs, 2), cost=stats.reported_cost,
-                          usage=stats.usage, methods=stats.methods, **({"unheard": unheard} if unheard else {}))
+                          usage=stats.usage, methods=stats.methods, timing=timing, **({"unheard": unheard} if unheard else {}))
             session.recap.append({"text": text, "steps": stats.trail[-10:], "answer": answer, "status": status, "files": stats.created[-6:],
                                   "when": time.strftime("%H:%M")})
             del session.recap[:-RECAP_TURNS]
             try:
-                self.memory.task_finished(task_id, status, answer, stats.steps, stats.reported_cost, {**stats.usage, "methods": stats.methods})
+                self.memory.task_finished(task_id, status, answer, stats.steps, stats.reported_cost,
+                                          {**stats.usage, "methods": stats.methods, "timing": timing})
                 self.memory.session_set_cc(session_id, session.cc_session_id)
             except Exception:
                 log.exception("journal finish failed")
             stats.trace.close(status=status, answer=answer[:4000], steps=stats.steps, seconds=round(secs, 2), usage=stats.usage,
-                              cost=stats.reported_cost, model=model_used)
+                              cost=stats.reported_cost, model=model_used, timing=timing)
             for hid, r in self.subtasks.pop(task_id, {}).items():
                 if not r["task"].done():
                     self.cancel(hid, "The main task finished")
             return {"status": status, "answer": answer, "steps": stats.steps, "seconds": secs, "cost": stats.reported_cost or 0.0,
+                    "timing": timing,
                     "files": list(stats.created),
                     "turns": stats.turns, "cache_read": stats.cache_read}

@@ -7,8 +7,11 @@ from pathlib import Path
 @dataclass
 class Config:
     home: Path = field(default_factory=lambda: Path(os.environ.get("JARVIS_HOME", Path.home() / "Library/Application Support/Jarvis")))
-    model: str = "claude-opus-5"
-    fast_model: str = "claude-haiku-4-5"
+    # Sonnet 5: faster turns and 2.5x cheaper than Opus 5 ($2/$10 vs $5/$25 per MTok). Not Sonnet 5.5/5.6 yet:
+    # they reject edited history (preserved thinking) and _prune_images edits old screenshots.
+    model: str = "claude-sonnet-5"
+    fast_model: str = "claude-haiku-5-5"
+    fast_effort: str = "low"
     effort: str = "high"
     max_tokens: int = 32000
     max_steps: int = 80
@@ -16,10 +19,14 @@ class Config:
     max_minutes: float = 25.0
     screenshot_max_edge: int = 1280
     screenshot_format: str = "jpeg"
+    screenshots_max: int = 8
+    screenshots_keep: int = 3
     fallbacks: bool = True
     context_editing: bool = True
     user_name: str = ""
     fast_path: bool = True
+    instant_commands: bool = True
+    stream_tools: bool = True
     web_tools: bool = True
     backend: str = "auto"
     cc_model: str = "sonnet"

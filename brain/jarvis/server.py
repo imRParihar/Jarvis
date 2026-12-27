@@ -210,9 +210,7 @@ async def main_async() -> None:
             if a.oa is not None:
                 sel = a.selection
                 model = sel.model or (await providers.list_models(sel) or [""])[0]
-                r = await a.oa.client.chat.completions.create(model=model, messages=[{"role": "user", "content": "Reply with exactly: OK"}],
-                                                              max_tokens=10)
-                text = (r.choices[0].message.content or "").strip()
+                text = await a.oa.ping(model, "Reply with exactly: OK")
             elif a.cc is not None:
                 return {"ok": bool(a.cc.exe), "reply": "Claude Code CLI found" if a.cc.exe else "claude CLI not found", "ms": 0}
             elif a.client is not None:

@@ -128,10 +128,11 @@ class TaskTrace:
         return h
 
     def call(self, *, model: str = "", system=None, tools=None, messages=None, params=None, response=None, usage=None,
-             ms: int | None = None, note: str = "") -> None:
+             ms: int | None = None, note: str = "", ttft_ms: int | None = None) -> None:
         try:
             self.n += 1
-            self._write({"t": "call", "n": self.n, "ts": time.time(), "ms": ms, "model": model, "note": note, "usage": usage or {},
+            self._write({"t": "call", "n": self.n, "ts": time.time(), "ms": ms, "ttft_ms": ttft_ms, "model": model, "note": note,
+                         "usage": usage or {},
                          "system": self.pack(system) if system is not None else None,
                          "tools": self._json(tools) if tools is not None else None,
                          "messages": [self._msg(m) for m in (messages or []) if isinstance(m, dict)],
